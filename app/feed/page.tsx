@@ -37,7 +37,10 @@ export default function FeedPage() {
     try {
       const response = await fetch("/api/extract", { method: "POST" });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Extraction failed");
+      if (!response.ok) {
+        const detail = result.detail ? ` ${result.detail}` : result.reasons?.length ? ` ${result.reasons.map((item: { message_id: number; reason: string }) => `Message ${item.message_id}: ${item.reason}`).join(" · ")}` : "";
+        throw new Error(`${result.error || "Extraction failed"}${detail}`);
+      }
       await fetchData();
       setStage("Checking likely duplicate posts and writing follow-ups…");
       const analysisResponse = await fetch("/api/analyze", { method: "POST" });
@@ -75,7 +78,7 @@ export default function FeedPage() {
   return <main className="feed-page">
     <div className="page-intro"><div><span className="eyebrow">STEP 02 · REVIEW DESK</span><h1>Imported opportunities</h1><p>Turn broker messages into a source-linked inventory. Missing fields stay blank until a broker confirms them.</p></div><div className="feed-actions"><Link href="/import" className="button-secondary">Import another chat</Link><button type="button" onClick={runExtraction} disabled={extracting || loading || rawMessages.length === 0} className="button-primary">{extracting ? <><LoaderCircle className="spin" size={16} /> Working…</> : <><Sparkles size={16} /> Run extraction</>}</button></div></div>
 
-    {(error || success || stage) && <div role={error ? "alert" : "status"} className={`action-feedback ${error ? "feedback-error" : "feedback-success"}`}>{extracting && <LoaderCircle className="spin" size={16} />}{error || success || stage}</div>}
+    {(error || success || stage) && <div role={error ? "alert" : "status"} className={`action-feedback ${error ? "feedback-error" : "feedback-success"}`}>{extracting && <LoaderCircle className="spin" size={16} />}{error || success || stage}{error && <button type="button" className="button-secondary" onClick={runExtraction} disabled={extracting || loading}>{extracting ? <LoaderCircle className="spin" size={14} /> : null}Retry</button>}</div>}
     {stage && <div className="stage-hint">{stage}</div>}
 
     <section className="feed-metrics"><article><span>Imported messages</span><strong>{loading ? "—" : rawMessages.length}</strong><small>Source chat records</small></article><article><span>Extracted listings</span><strong>{loading ? "—" : listings.length}</strong><small>Hotel · building · land</small></article><article><span>Needs information</span><strong className={flaggedCount ? "metric-amber" : ""}>{loading ? "—" : flaggedCount}</strong><small>Required details not stated</small></article><article><span>Duplicate groups</span><strong>{loading ? "—" : duplicatesCount}</strong><small>Possible repeat posts</small></article></section>

@@ -1,4 +1,8 @@
 import type { GeminiResponseSchema } from "@/lib/schemas";
+import { LLMServiceError, LLMValidationError } from "./llm-errors.ts";
+export { LLMServiceError, LLMValidationError } from "./llm-errors.ts";
+import type { LLMServiceErrorKind } from "./llm-errors.ts";
+export type { LLMServiceErrorKind } from "./llm-errors.ts";
 
 const apiKey = process.env.LLM_API_KEY;
 const model = process.env.LLM_MODEL || "gemini-2.5-flash";
@@ -15,6 +19,38 @@ export type LLMCallOptions = {
   responseSchema?: GeminiResponseSchema;
 };
 
+export function isLLMServiceError(error: unknown): error is LLMServiceError {
+  return error instanceof LLMServiceError;
+}
+
+export function isLLMValidationError(error: unknown): error is LLMValidationError {
+  return error instanceof LLMValidationError;
+}
+
+function serviceErrorForStatus(status: number, detail: string): LLMServiceError {
+  const kind: LLMServiceErrorKind = status === 401 ? "unauthorized" : status === 403 ? "forbidden" : status === 429 ? "quota" : status >= 500 ? "server" : "http";
+  return new LLMServiceError(`Gemini API error: ${status} ${detail}`, kind, status);
+}
+
+async function requestGemini(endpoint: string, body: unknown): Promise<Response> {
+  try {
+    return await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    throw new LLMServiceError(timedOut ? "Gemini request timed out after 30 seconds." : `Gemini network request failed: ${error instanceof Error ? error.message : String(error)}`, timedOut ? "timeout" : "network");
+  }
+}
+
+function requireApiKey(): string {
+  if (!apiKey) throw new LLMServiceError("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.", "missing_key");
+  return apiKey;
+}
+
 function geminiContents(messages: LLMCallOptions["messages"]) {
   return messages.map((message) => ({
     role: message.role === "assistant" ? "model" : "user",
@@ -23,13 +59,10 @@ function geminiContents(messages: LLMCallOptions["messages"]) {
 }
 
 async function geminiCall(opts: LLMCallOptions): Promise<string> {
-  if (!apiKey) throw new Error("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.");
+  const key = requireApiKey();
 
-  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+  const response = await requestGemini(endpoint, {
       systemInstruction: { parts: [{ text: opts.system }] },
       contents: geminiContents(opts.messages),
       generationConfig: {
@@ -39,10 +72,9 @@ async function geminiCall(opts: LLMCallOptions): Promise<string> {
         responseMimeType: opts.responseMimeType ?? (/JSON|json/.test(opts.system) ? "application/json" : undefined),
         responseSchema: opts.responseSchema,
       },
-    }),
   });
 
-  if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw serviceErrorForStatus(response.status, await response.text());
   const data = await response.json();
   return data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
 }
@@ -85,7 +117,8 @@ export async function llmJson<T>(opts: LLMCallOptions, validateFn: (data: unknow
         : opts.messages;
       text = await llmText({ ...opts, messages, responseMimeType: "application/json" });
     } catch (err) {
-      throw new Error(`LLM request failed for ${label}: ${err instanceof Error ? err.message : String(err)}`);
+      if (err instanceof LLMServiceError) throw err;
+      throw new LLMServiceError(`LLM request failed for ${label}: ${err instanceof Error ? err.message : String(err)}`, "network");
     }
 
     try {
@@ -95,23 +128,19 @@ export async function llmJson<T>(opts: LLMCallOptions, validateFn: (data: unknow
       correction = err instanceof Error ? err.message : String(err);
     }
   }
-  throw new Error(`LLM validation failed for ${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+  throw new LLMValidationError(`LLM validation failed for ${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`, label);
 }
 
 export async function llmStream(opts: LLMCallOptions, onToken: (token: string) => void): Promise<string> {
-  if (!apiKey) throw new Error("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.");
+  const key = requireApiKey();
 
-  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
+  const response = await requestGemini(endpoint, {
       systemInstruction: { parts: [{ text: opts.system }] },
       contents: geminiContents(opts.messages),
       generationConfig: { temperature: opts.temperature ?? 0.2, maxOutputTokens: opts.max_tokens || 1000, thinkingConfig: { thinkingBudget: 128 } },
-    }),
   });
-  if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw serviceErrorForStatus(response.status, await response.text());
   if (!response.body) throw new Error("Gemini returned no streaming response body");
 
   const reader = response.body.getReader();
@@ -138,13 +167,10 @@ export async function llmStream(opts: LLMCallOptions, onToken: (token: string) =
 }
 
 export async function llmText(opts: LLMCallOptions): Promise<string> {
-  if (!apiKey) throw new Error("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.");
+  const key = requireApiKey();
 
-  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+  const response = await requestGemini(endpoint, {
       systemInstruction: { parts: [{ text: opts.system }] },
       contents: geminiContents(opts.messages),
       generationConfig: {
@@ -154,10 +180,9 @@ export async function llmText(opts: LLMCallOptions): Promise<string> {
         responseMimeType: opts.responseMimeType ?? (/JSON|json/.test(opts.system) ? "application/json" : undefined),
         responseSchema: opts.responseSchema,
       },
-    }),
   });
 
-  if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw serviceErrorForStatus(response.status, await response.text());
   const data = await response.json();
   return data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
 }

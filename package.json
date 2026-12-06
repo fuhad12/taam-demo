@@ -12,6 +12,7 @@
     "test-voice-import": "node --experimental-strip-types scripts/test-import-voice.ts",
     "test-listing-schema": "node --experimental-strip-types scripts/test-listing-normalization.ts",
     "test-llm-json": "node --experimental-strip-types scripts/test-llm-json.ts",
+    "test-extraction-service-failure": "node --experimental-strip-types scripts/test-extraction-service-failure.ts",
     "smoke-test": "node --experimental-strip-types scripts/smoke-test.ts"
   },
   "dependencies": {

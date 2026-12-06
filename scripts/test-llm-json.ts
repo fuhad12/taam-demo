@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { GeminiResponseSchema } from "../lib/schemas.ts";
 
 process.env.LLM_API_KEY = "unit-test-key";
-const { llmJson } = await import("../lib/llm.ts");
+const { LLMServiceError, llmJson } = await import("../lib/llm.ts");
 const responseSchema: GeminiResponseSchema = { type: "OBJECT", properties: { value: { type: "INTEGER" } }, required: ["value"] };
 const originalFetch = globalThis.fetch;
 const requests: any[] = [];
@@ -36,7 +36,7 @@ try {
   };
   await assert.rejects(
     () => llmJson({ system: "Return JSON.", messages: [{ role: "user", content: "test" }], responseSchema }, (data) => data, "provider failure"),
-    /LLM request failed for provider failure: Gemini API error: 429/,
+    (error: unknown) => error instanceof LLMServiceError && error.kind === "quota" && error.status === 429,
   );
   assert.equal(failedCalls, 1, "provider errors are not retried as validation errors");
   console.log("JSON schema and validation retry cases passed");
