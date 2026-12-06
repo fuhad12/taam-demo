@@ -9,6 +9,7 @@
     "start": "next start",
     "seed": "node --experimental-strip-types scripts/seed.ts",
     "test-brief": "node --experimental-strip-types scripts/test-brief.ts",
+    "test-voice-import": "node --experimental-strip-types scripts/test-import-voice.ts",
     "smoke-test": "node --experimental-strip-types scripts/smoke-test.ts"
   },
   "dependencies": {

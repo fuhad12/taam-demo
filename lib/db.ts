@@ -23,7 +23,7 @@ async function persistSQLite() {
     : new SQL.Database();
 
   db.run(`
-    CREATE TABLE IF NOT EXISTS raw_messages(id INTEGER PRIMARY KEY,sender TEXT,group_name TEXT,text TEXT,language TEXT,timestamp TEXT,media_type TEXT,created_at TEXT);
+    CREATE TABLE IF NOT EXISTS raw_messages(id INTEGER PRIMARY KEY,sender TEXT,group_name TEXT,text TEXT,language TEXT,timestamp TEXT,media_type TEXT,media_id TEXT,media_status TEXT,created_at TEXT);
     CREATE TABLE IF NOT EXISTS listings(id INTEGER PRIMARY KEY,source_message_id INTEGER,asset_type TEXT,emirate TEXT,location TEXT,keys INTEGER,units INTEGER,yield_pct REAL,price_aed INTEGER,contact TEXT,notes TEXT,confidence REAL,summary_en TEXT,summary_ar TEXT,missing_fields TEXT,follow_up_en TEXT,follow_up_ar TEXT,duplicate_group_id INTEGER,created_at TEXT);
     CREATE TABLE IF NOT EXISTS briefs(id INTEGER PRIMARY KEY,buyer_summary TEXT,criteria TEXT,matches TEXT,outreach TEXT,transcript TEXT,red_flags TEXT,recommended_next_step TEXT,created_at TEXT);
     CREATE TABLE IF NOT EXISTS duplicate_groups(id INTEGER PRIMARY KEY,canonical_listing_id INTEGER,reason TEXT,source_listing_ids TEXT,created_at TEXT);
@@ -34,12 +34,16 @@ async function persistSQLite() {
     CREATE TABLE IF NOT EXISTS audit_log(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,entity TEXT,entity_id INTEGER,details TEXT,created_at TEXT);
   `);
 
+  const rawColumns = new Set((db.exec("PRAGMA table_info(raw_messages)")[0]?.values || []).map((row: any[]) => row[1]));
+  if (!rawColumns.has("media_id")) db.run("ALTER TABLE raw_messages ADD COLUMN media_id TEXT");
+  if (!rawColumns.has("media_status")) db.run("ALTER TABLE raw_messages ADD COLUMN media_status TEXT");
+
   const insert = (sql: string, params: any[]) => {
     const stmt=db.prepare(sql);
     try{stmt.bind(params.map((value) => value === undefined ? null : value));stmt.step();}
     finally{stmt.free();}
   };
-  db.run("DELETE FROM raw_messages"); for(const r of rawMessages) insert("INSERT INTO raw_messages VALUES(?,?,?,?,?,?,?,?)",[r.id,r.sender,r.group_name,r.text,r.language,r.timestamp||null,r.media_type||null,r.created_at||null]);
+  db.run("DELETE FROM raw_messages"); for(const r of rawMessages) insert("INSERT INTO raw_messages(id,sender,group_name,text,language,timestamp,media_type,media_id,media_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",[r.id,r.sender,r.group_name,r.text,r.language,r.timestamp||null,r.media_type||null,r.media_id||null,r.media_status||null,r.created_at||null]);
   db.run("DELETE FROM listings"); for(const l of listings) insert("INSERT INTO listings VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[l.id,l.source_message_id,l.asset_type,l.emirate,l.location,l.keys,l.units,l.yield_pct,l.price_aed,l.contact,l.notes,l.confidence,l.summary_en||"",l.summary_ar||"",JSON.stringify(l.missing_fields||[]),l.follow_up_en,l.follow_up_ar,l.duplicate_group_id,l.created_at||null]);
   db.run("DELETE FROM briefs"); for(const b of briefs) insert("INSERT INTO briefs VALUES(?,?,?,?,?,?,?,?,?)",[b.id,b.buyer_summary,typeof b.criteria=== "string"?b.criteria:JSON.stringify(b.criteria||{}),typeof b.matches=== "string"?b.matches:JSON.stringify(b.matches||{matches:[]}),b.outreach,typeof b.transcript=== "string"?b.transcript:JSON.stringify(b.transcript||[]),typeof b.red_flags=== "string"?b.red_flags:JSON.stringify(b.red_flags||[]),b.recommended_next_step||"",b.created_at||null]);
   db.run("DELETE FROM duplicate_groups"); for(const d of duplicateGroups) insert("INSERT INTO duplicate_groups VALUES(?,?,?,?,?)",[d.id,d.canonical_listing_id,d.reason,JSON.stringify(d.source_listing_ids||[]),d.created_at||null]);
@@ -153,6 +157,8 @@ export async function replaceRawMessages(messages: any[]) {
     language: m.language || "mixed",
     timestamp: m.timestamp,
     media_type: m.media_type,
+    media_id: m.media_id,
+    media_status: m.media_status,
     created_at: new Date().toISOString(),
   }));
   listings = [];
@@ -364,9 +370,12 @@ async function loadSQLite() {
   if (!fs.existsSync(sqlitePath)) return;
   const SQL = await initSqlJs({ locateFile: (file) => path.join(process.cwd(), "node_modules", "sql.js", "dist", file) });
   const db = new SQL.Database(new Uint8Array(fs.readFileSync(sqlitePath)));
+  const rawColumns = new Set((db.exec("PRAGMA table_info(raw_messages)")[0]?.values || []).map((row: any[]) => row[1]));
+  if (!rawColumns.has("media_id")) db.run("ALTER TABLE raw_messages ADD COLUMN media_id TEXT");
+  if (!rawColumns.has("media_status")) db.run("ALTER TABLE raw_messages ADD COLUMN media_status TEXT");
   const rows = (sql:string) => db.exec(sql)[0]?.values || [];
-  const rawRows=rows("SELECT id,sender,group_name,text,language,timestamp,media_type,created_at FROM raw_messages");
-  rawMessages=rawRows.map((r:any[])=>({id:r[0],sender:r[1],group_name:r[2],text:r[3],language:r[4],timestamp:r[5]||undefined,media_type:r[6]||undefined,created_at:r[7]}));
+  const rawRows=rows("SELECT id,sender,group_name,text,language,timestamp,media_type,media_id,media_status,created_at FROM raw_messages");
+  rawMessages=rawRows.map((r:any[])=>({id:r[0],sender:r[1],group_name:r[2],text:r[3],language:r[4],timestamp:r[5]||undefined,media_type:r[6]||undefined,media_id:r[7]||undefined,media_status:r[8]||undefined,created_at:r[9]}));
   const listingRows=rows("SELECT id,source_message_id,asset_type,emirate,location,keys,units,yield_pct,price_aed,contact,notes,confidence,summary_en,summary_ar,missing_fields,follow_up_en,follow_up_ar,duplicate_group_id,created_at FROM listings");
   listings=listingRows.map((r:any[])=>({id:r[0],source_message_id:r[1],asset_type:r[2],emirate:r[3],location:r[4],keys:r[5],units:r[6],yield_pct:r[7],price_aed:r[8],contact:r[9],notes:r[10],confidence:r[11],summary_en:r[12]||"",summary_ar:r[13]||"",missing_fields:JSON.parse(r[14]||"[]"),follow_up_en:r[15]||null,follow_up_ar:r[16]||null,duplicate_group_id:r[17]||null,created_at:r[18]}));
   const briefRows=rows("SELECT id,buyer_summary,criteria,matches,outreach,transcript,red_flags,recommended_next_step,created_at FROM briefs");

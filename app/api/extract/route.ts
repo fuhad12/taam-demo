@@ -15,9 +15,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "No raw messages found. Run npm run seed first." }, { status: 400 });
     }
 
+    const extractableMessages = messages.filter((msg: any) => msg.media_type !== "voice_note" || msg.media_status === "audio_included_transcribed");
+    const skippedVoiceNotes = messages.filter((msg: any) => msg.media_type === "voice_note" && msg.media_status !== "audio_included_transcribed").length;
+    if (extractableMessages.length === 0) {
+      return NextResponse.json({ processed: messages.length, inserted: 0, total: await countListings(), skipped_voice_notes: skippedVoiceNotes, errors: [] });
+    }
+
     const extracted = [];
 
-    for (const msg of messages) {
+    for (const msg of extractableMessages) {
       const result = await llmJson(
         { system: EXTRACTION_SYSTEM, messages: [{ role: "user", content: msg.text }], max_tokens: 4000 },
         validateListing,
@@ -33,6 +39,7 @@ export async function POST(req: Request) {
       processed: messages.length,
       inserted: extracted.length,
       total: await countListings(),
+      skipped_voice_notes: skippedVoiceNotes,
       errors: [],
     });
   } catch (err) {

@@ -28,7 +28,7 @@ export function parseWhatsAppExport(input: string): ParsedWhatsAppMessage[] {
     const trimmed = current.text.trim();
     if (!trimmed) return;
     if (!current.sender && /^(?:Messages and calls are end-to-end encrypted|.+ left|.+ changed the subject|.+ added .+|تمت إضافة|غادر|تم تغيير)/i.test(trimmed)) return;
-    const media = /(voice note|voice message|voice-note-|ptt-\d|<attached:.*\.(ogg|mp3|m4a)>)/i.test(trimmed)
+    const media = /(voice note|voice message|voice-note-|ptt-.*\.(?:opus|ogg|mp3|m4a)|<attached:.*\.(?:opus|ogg|mp3|m4a)>)/i.test(trimmed)
       ? "voice_note" : /(image omitted|<attached:.*\.(jpg|jpeg|png)>)/i.test(trimmed)
       ? "image" : /(video omitted|<attached:.*\.(mp4|mov)>)/i.test(trimmed)
       ? "video" : /(document omitted|<attached:.*\.(pdf|doc)>)/i.test(trimmed)
@@ -36,8 +36,8 @@ export function parseWhatsAppExport(input: string): ParsedWhatsAppMessage[] {
     if (media) {
       current.media_type = media;
       if (media === "voice_note") {
-        const match = trimmed.match(/(voice-note-[0-9-]+)/i);
-        if (match) current.media_id = match[1].replace(/\.ogg$/i, "");
+        const match = trimmed.match(/((?:PTT-)?[\w-]+\.(?:opus|ogg|mp3|m4a))/i) ?? trimmed.match(/(voice-note-[0-9-]+)/i);
+        if (match) current.media_id = match[1].replace(/^PTT-/i, "").replace(/\.(?:opus|ogg|mp3|m4a)$/i, "");
       }
     }
     const hasArabic = /[\u0600-\u06FF]/.test(trimmed);

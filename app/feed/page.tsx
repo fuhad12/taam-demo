@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, ChevronDown, CircleAlert, FileText, LoaderCircle, Search, Sparkles } from "lucide-react";
 import { Listing } from "@/lib/schemas";
 
-interface RawMessage { id: number; sender: string; group_name: string; text: string; language: string; timestamp?: string; media_type?: string; created_at: string }
+interface RawMessage { id: number; sender: string; group_name: string; text: string; language: string; timestamp?: string; media_type?: string; media_status?: string; created_at: string }
 interface ListingRow extends Listing { id: number; source_message_id: number; created_at: string }
 type Filter = "all" | "needs_info" | "duplicates" | "review";
 
@@ -60,6 +60,13 @@ export default function FeedPage() {
   const flaggedCount = listings.filter((listing) => listing.missing_fields?.length).length;
   const reviewCount = listings.filter((listing) => (listing.confidence ?? 0) < .6).length;
   const duplicatesCount = new Set(listings.filter((listing) => listing.duplicate_group_id).map((listing) => listing.duplicate_group_id)).size;
+  const missingVoiceNotes = rawMessages.filter((message) => message.media_type === "voice_note" && message.media_status === "missing_audio");
+
+  function voiceNoteRequestEnglish(sender: string) {
+    return `Hi ${sender}, the chat export shows a voice note, but its audio file was not included. Could you resend the audio or share the property details in text? Thank you.`;
+  }
+
+  const voiceNoteRequestArabic = (sender: string) => `مرحباً ${sender}، يظهر في تصدير المحادثة تسجيل صوتي، لكن ملفه غير مرفق. هل يمكنك إعادة إرسال التسجيل أو كتابة تفاصيل العقار؟ شكراً لك.`;
 
   return <main className="feed-page">
     <div className="page-intro"><div><span className="eyebrow">STEP 02 · REVIEW DESK</span><h1>Imported opportunities</h1><p>Turn broker messages into a source-linked inventory. Missing fields stay blank until a broker confirms them.</p></div><div className="feed-actions"><Link href="/import" className="button-secondary">Import another chat</Link><button type="button" onClick={runExtraction} disabled={extracting || loading || rawMessages.length === 0} className="button-primary">{extracting ? <><LoaderCircle className="spin" size={16} /> Working…</> : <><Sparkles size={16} /> Run extraction</>}</button></div></div>
@@ -68,6 +75,8 @@ export default function FeedPage() {
     {stage && <div className="stage-hint">{stage}</div>}
 
     <section className="feed-metrics"><article><span>Imported messages</span><strong>{loading ? "—" : rawMessages.length}</strong><small>Source chat records</small></article><article><span>Extracted listings</span><strong>{loading ? "—" : listings.length}</strong><small>Hotel · building · land</small></article><article><span>Needs information</span><strong className={flaggedCount ? "metric-amber" : ""}>{loading ? "—" : flaggedCount}</strong><small>Required details not stated</small></article><article><span>Duplicate groups</span><strong>{loading ? "—" : duplicatesCount}</strong><small>Possible repeat posts</small></article></section>
+
+    {missingVoiceNotes.length > 0 && <section className="missing-voice-followups"><div className="review-panel-heading"><div><span className="eyebrow">NEEDS FOLLOW-UP</span><h2>{missingVoiceNotes.length} voice note{missingVoiceNotes.length === 1 ? "" : "s"} missing audio</h2><p>These placeholders were excluded from listing extraction. Copy a draft request for the broker.</p></div></div><div className="missing-voice-cards">{missingVoiceNotes.map((message) => { const requestEn = voiceNoteRequestEnglish(message.sender); const requestAr = voiceNoteRequestArabic(message.sender); return <article key={message.id} className="missing-voice-card"><div className="missing-voice-card-heading"><div><b>{message.sender}</b><small>{message.timestamp || "Time not recorded"}</small></div><span className="review-chip is-missing"><CircleAlert size={12} /> Needs follow-up</span></div><p className="voice-request-en">{requestEn}</p><p className="voice-request-ar" lang="ar" dir="rtl">{requestAr}</p><button type="button" className="copy-link" onClick={() => navigator.clipboard.writeText(`${requestEn}\n${requestAr}`)}>Copy bilingual request</button></article>; })}</div></section>}
 
     <section className="review-panel">
       <div className="review-panel-heading"><div><span className="eyebrow">LISTING INVENTORY</span><h2>Review extracted fields</h2><p>Open a row to check its bilingual summary, source message and follow-up.</p></div><Link href="/api/export/csv" className="export-link">Export CSV <ArrowRight size={14} /></Link></div>
@@ -88,6 +97,6 @@ export default function FeedPage() {
       })}</tbody></table></div>}
     </section>
 
-    <details className="source-messages-panel"><summary><span><b>Imported broker chat</b><small>{rawMessages.length} source messages · select to inspect</small></span><ChevronDown size={17} /></summary><div className="source-message-list">{rawMessages.map((message) => <article key={message.id}><div><b>{message.sender}</b><span>{message.language?.toUpperCase()} · {message.timestamp || "Imported"}</span></div><p dir={message.language === "ar" ? "rtl" : "auto"}>{message.text}</p>{message.media_type === "voice_note" && <small>Voice note, transcribed</small>}</article>)}</div></details>
+    <details className="source-messages-panel"><summary><span><b>Imported broker chat</b><small>{rawMessages.length} source messages · select to inspect</small></span><ChevronDown size={17} /></summary><div className="source-message-list">{rawMessages.map((message) => <article key={message.id}><div><b>{message.sender}</b><span>{message.language?.toUpperCase()} · {message.timestamp || "Imported"}</span></div><p dir={message.language === "ar" ? "rtl" : "auto"}>{message.text}</p>{message.media_type === "voice_note" && <small>{message.media_status === "missing_audio" ? "Voice note not included in export · Needs follow-up" : message.media_status === "audio_included_transcribed" ? "audio included · transcript loaded" : "Voice note · transcript unavailable"}</small>}</article>)}</div></details>
   </main>;
 }

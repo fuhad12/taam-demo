@@ -22,6 +22,10 @@ npm run dev
 
 Then open `http://localhost:3000`.
 
+### Voice note ZIP sample
+
+On **Import**, choose **Voice note ZIP sample** or upload a WhatsApp ZIP export containing `_chat.txt`. The sample lists matching `PTT-*.opus` and `.m4a` attachments, uses the pre-written demo transcripts in `data/transcripts`, and leaves one placeholder without audio. The sample audio files are silent fixtures used only to demonstrate attachment matching; they are not decoded into speech. Missing audio is held out of listing extraction and shown on **Imported opportunities** with English and Arabic broker follow-up drafts.
+
 ## Environment
 
 Copy `.env.local` from `.env.example` and set `LLM_API_KEY` to a Gemini API key. `LLM_MODEL` defaults to `gemini-2.5-flash`. The demo database is saved to `data/tamm_demo.db`.
