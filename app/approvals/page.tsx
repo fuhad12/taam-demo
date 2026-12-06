@@ -33,7 +33,7 @@ export default function ApprovalsPage() {
   function beginEdit(draft: any) { setEditingId(draft.id); setEditEn(draft.message_en); setEditAr(draft.message_ar); }
 
   return <main className="approvals-page">
-    <div className="approval-safety-banner"><span><ShieldCheck size={18} /></span><div><b>Demo: nothing is sent</b><p>Approval records the advisor’s decision only. This queue has no email, LinkedIn or WhatsApp send function.</p></div><span className="safety-banner-tag">ADVISOR CONTROL</span></div>
+    <div className="approval-safety-banner"><span><ShieldCheck size={18} /></span><div><b>Demo: review and approval only</b><p>Approval records the decision only; no message is transmitted.</p></div><span className="safety-banner-tag">ADVISOR CONTROL</span></div>
     <div className="page-intro"><div><span className="eyebrow">OUTREACH GOVERNANCE</span><h1>Advisor approval queue</h1><p>Check the consent evidence beside each bilingual draft. A draft without channel-specific opt-in is blocked before it can be approved.</p></div><Link href="/contacts" className="button-secondary">Open consent registry <ArrowRight size={15} /></Link></div>
     {(error || notice) && <div role={error ? "alert" : "status"} className={`action-feedback ${error ? "feedback-error" : "feedback-success"}`}>{error || notice}</div>}
     <section className="queue-metrics"><article><span>Needs approval</span><b>{loading ? "—" : counts.pending_approval}</b></article><article><span>Blocked by consent</span><b className="queue-blocked-count">{loading ? "—" : counts.blocked_no_consent}</b></article><article><span>Completed actions</span><b>{loading ? "—" : counts.completed}</b></article><article><span>Audit entries</span><b>{loading ? "—" : audit.length}</b></article></section>

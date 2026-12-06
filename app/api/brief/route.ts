@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { llmText, parseExtractedJSONObject } from "@/lib/llm";
 import { insertBrief } from "@/lib/db";
-import { validateBrief } from "@/lib/schemas";
+import { BRIEF_RESPONSE_SCHEMA, validateBrief } from "@/lib/schemas";
 import { BRIEF_SYSTEM } from "@/lib/prompts";
 
 export const runtime = "nodejs";
@@ -34,6 +34,8 @@ export async function POST(req: Request) {
         messages: [{ role: "user", content: `Conversation transcript:\n${JSON.stringify(transcript)}\n\nBuyer language: ${language}${correction ? `\n\nPrevious validation error: ${correction}\nCorrect the JSON and try again.` : ""}` }],
         temperature: 0.2,
         max_tokens: 4000,
+        responseMimeType: "application/json",
+        responseSchema: BRIEF_RESPONSE_SCHEMA,
       });
     } catch (err) {
       lastStage = "llm call";

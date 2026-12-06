@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ListingSchema = z.object({
+const RawListingSchema = z.object({
   asset_type: z.enum(["hotel", "residential_building", "commercial_building", "land"]).nullable().default(null),
   emirate: z.string().nullable().default(null),
   location: z.string().nullable().default(null),
@@ -13,11 +13,133 @@ export const ListingSchema = z.object({
   confidence: z.number().min(0).max(1).default(0.5),
   summary_en: z.string().default(""),
   summary_ar: z.string().default(""),
-  missing_fields: z.array(z.string()).default([]),
+  missing_fields: z.array(z.enum(["emirate", "location", "keys", "units", "yield_pct", "price_aed", "contact", "plot_area", "zoning"])).default([]),
   follow_up_en: z.string().nullable().default(null),
   follow_up_ar: z.string().nullable().default(null),
-  duplicate_group_id: z.number().nullable().default(null),
+  duplicate_group_id: z.number().int().nullable().default(null),
 });
+
+function normalizeAssetType(value: unknown) {
+  if (typeof value !== "string") return { value, ambiguousBuilding: false };
+  const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const aliases: Record<string, string | null> = {
+    building: null,
+    plot: "land",
+    apartment_building: "residential_building",
+    office: "commercial_building",
+    hotel_apartments: "hotel",
+  };
+  if (normalized in aliases) return { value: aliases[normalized], ambiguousBuilding: normalized === "building" };
+  return { value: normalized || null, ambiguousBuilding: false };
+}
+
+export const ListingSchema = z.preprocess((input) => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const listing = { ...(input as Record<string, unknown>) };
+  const normalized = normalizeAssetType(listing.asset_type);
+  listing.asset_type = normalized.value;
+  if (normalized.ambiguousBuilding) listing.confidence = typeof listing.confidence === "number" ? Math.min(listing.confidence, 0.25) : 0.25;
+  return listing;
+}, RawListingSchema);
+
+export type GeminiResponseSchema = {
+  type: "OBJECT" | "ARRAY" | "STRING" | "INTEGER" | "NUMBER" | "BOOLEAN";
+  properties?: Record<string, GeminiResponseSchema>;
+  required?: string[];
+  items?: GeminiResponseSchema;
+  enum?: string[];
+  nullable?: boolean;
+  minimum?: number;
+  maximum?: number;
+  maxItems?: number;
+};
+
+const geminiString: GeminiResponseSchema = { type: "STRING" };
+const geminiNullableString: GeminiResponseSchema = { type: "STRING", nullable: true };
+const geminiNullableNumber: GeminiResponseSchema = { type: "NUMBER", nullable: true };
+
+export const LISTING_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    asset_type: { type: "STRING", nullable: true, enum: ["hotel", "residential_building", "commercial_building", "land"] },
+    emirate: geminiNullableString,
+    location: geminiNullableString,
+    keys: { type: "INTEGER", nullable: true },
+    units: { type: "INTEGER", nullable: true },
+    yield_pct: geminiNullableNumber,
+    price_aed: geminiNullableNumber,
+    contact: geminiNullableString,
+    notes: geminiNullableString,
+    confidence: { type: "NUMBER", minimum: 0, maximum: 1 },
+    summary_en: geminiString,
+    summary_ar: geminiString,
+    missing_fields: { type: "ARRAY", items: geminiString },
+    follow_up_en: geminiNullableString,
+    follow_up_ar: geminiNullableString,
+    duplicate_group_id: { type: "INTEGER", nullable: true },
+  },
+  required: ["asset_type", "emirate", "location", "keys", "units", "yield_pct", "price_aed", "contact", "notes", "confidence", "summary_en", "summary_ar", "missing_fields", "follow_up_en", "follow_up_ar", "duplicate_group_id"],
+};
+
+export const SUMMARY_FLAG_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    summary_en: geminiString,
+    summary_ar: geminiString,
+    missing_fields: { type: "ARRAY", items: { type: "STRING", enum: ["emirate", "location", "keys", "units", "yield_pct", "price_aed", "contact", "plot_area", "zoning"] } },
+    follow_up_en: geminiNullableString,
+    follow_up_ar: geminiNullableString,
+  },
+  required: ["summary_en", "summary_ar", "missing_fields", "follow_up_en", "follow_up_ar"],
+};
+
+export const DEDUPE_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT",
+  properties: { same_property: { type: "BOOLEAN" }, confidence: { type: "NUMBER", minimum: 0, maximum: 1 }, reason: geminiString },
+  required: ["same_property", "confidence", "reason"],
+};
+
+export const MATCH_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT",
+  properties: { matches: { type: "ARRAY", maxItems: 3, items: { type: "OBJECT", properties: { listing_id: { type: "INTEGER" }, fit_score: { type: "NUMBER", minimum: 0, maximum: 100 }, reasons: { type: "ARRAY", items: geminiString }, concerns: { type: "ARRAY", items: geminiString } }, required: ["listing_id", "fit_score", "reasons", "concerns"] } } },
+  required: ["matches"],
+};
+
+export const BRIEF_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    buyer_summary: geminiString,
+    criteria: { type: "OBJECT", properties: {
+      asset_class: { type: "STRING", nullable: true, enum: ["hotel", "residential_building", "commercial_building", "land"] },
+      emirate: geminiNullableString,
+      budget_aed_min: geminiNullableNumber,
+      budget_aed_max: geminiNullableNumber,
+      capital_readiness: { type: "STRING", enum: ["cash", "family_office", "bank_financing", "unknown"] },
+      target_yield_pct: geminiNullableNumber,
+      min_keys: { type: "INTEGER", nullable: true },
+      buyer_type: { type: "STRING", enum: ["principal", "representative", "unknown"] },
+      timeline: geminiNullableString,
+      language: { type: "STRING", enum: ["en", "ar"] },
+    }, required: ["asset_class", "emirate", "budget_aed_min", "budget_aed_max", "capital_readiness", "target_yield_pct", "min_keys", "buyer_type", "timeline", "language"] },
+    red_flags: { type: "ARRAY", items: geminiString },
+    recommended_next_step: geminiString,
+  },
+  required: ["buyer_summary", "criteria", "red_flags", "recommended_next_step"],
+};
+
+export const OUTREACH_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT", properties: { target_profile: geminiString, message_en: geminiString, message_ar: geminiString }, required: ["target_profile", "message_en", "message_ar"],
+};
+
+export const PROSPECT_OUTREACH_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT", properties: { message_en: geminiString, message_ar: geminiString }, required: ["message_en", "message_ar"],
+};
+
+export const MATCH_DIRECTION_RESPONSE_SCHEMA: GeminiResponseSchema = {
+  type: "OBJECT",
+  properties: { matches: { type: "ARRAY", items: { type: "OBJECT", properties: { listing_id: { type: "INTEGER", nullable: true }, buyer_id: { type: "INTEGER", nullable: true }, fit_score: { type: "NUMBER", minimum: 0, maximum: 100 }, reasons: { type: "ARRAY", items: geminiString }, concerns: { type: "ARRAY", items: geminiString } }, required: ["listing_id", "buyer_id", "fit_score", "reasons", "concerns"] } } },
+  required: ["matches"],
+};
 
 const nullableString = z.preprocess((value) => {
   if (value == null) return null;
@@ -36,6 +158,8 @@ const nullableNumber = z.preprocess((value) => {
   }
   return null;
 }, z.number().nullable().default(null));
+
+const nullableInteger = z.preprocess((value) => nullableNumber.parse(value), z.number().int().nullable().default(null));
 
 const targetYield = z.preprocess((value) => {
   if (value == null || value === "") return null;
@@ -81,13 +205,13 @@ export const BriefSchema = z.object({
     if (value.buyer_type == null) value.buyer_type = value.buyer_role ?? null;
     return value;
   }, z.object({
-    asset_class: nullableString,
+    asset_class: z.enum(["hotel", "residential_building", "commercial_building", "land"]).nullable().default(null),
     emirate: nullableString,
     budget_aed_min: nullableNumber,
     budget_aed_max: nullableNumber,
     capital_readiness: capitalReadiness,
     target_yield_pct: targetYield,
-    min_keys: nullableNumber,
+    min_keys: nullableInteger,
     buyer_type: buyerType,
     timeline: nullableString,
     language: z.preprocess((value) => value === "ar" ? "ar" : "en", z.enum(["en", "ar"]).default("en")),
@@ -102,7 +226,7 @@ export const BriefSchema = z.object({
 
 export const MatchSchema = z.object({
   matches: z.array(z.object({
-    listing_id: z.number(), fit_score: z.number().min(0).max(100),
+    listing_id: z.number().int(), fit_score: z.number().min(0).max(100),
     reasons: z.array(z.string()), concerns: z.array(z.string()),
   })).max(3),
 });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { listListings, updateListing, clearDuplicateGroups, addDuplicateGroup } from "@/lib/db";
 import { llmJson } from "@/lib/llm";
-import { DedupeSchema } from "@/lib/schemas";
+import { DedupeSchema, DEDUPE_RESPONSE_SCHEMA, SUMMARY_FLAG_RESPONSE_SCHEMA } from "@/lib/schemas";
 import { DEDUPE_SYSTEM } from "@/lib/prompts";
 import { SUMMARY_FLAG_SYSTEM } from "@/lib/prompts";
 import { z } from "zod";
@@ -9,7 +9,7 @@ import { z } from "zod";
 const SummaryFlagSchema = z.object({
   summary_en: z.string(),
   summary_ar: z.string(),
-  missing_fields: z.array(z.string()),
+  missing_fields: z.array(z.enum(["emirate", "location", "keys", "units", "yield_pct", "price_aed", "contact", "plot_area", "zoning"])),
   follow_up_en: z.string().nullable(),
   follow_up_ar: z.string().nullable(),
 });
@@ -47,10 +47,11 @@ export async function POST(){
     await clearDuplicateGroups();
     const listings=await listListings();
     for(const l of listings){
+      if (typeof l.notes === "string" && l.notes.startsWith("Extraction failed:")) continue;
       let flags;
       try {
         flags=await llmJson(
-          {system:SUMMARY_FLAG_SYSTEM,messages:[{role:"user",content:JSON.stringify(l)}],max_tokens:4000},
+          {system:SUMMARY_FLAG_SYSTEM,messages:[{role:"user",content:JSON.stringify(l)}],max_tokens:4000,responseSchema:SUMMARY_FLAG_RESPONSE_SCHEMA},
           (data)=>SummaryFlagSchema.parse(data),
           `summary and follow-up for listing ${l.id}`,
         );
@@ -74,7 +75,7 @@ export async function POST(){
       const a=updated[i],b=updated[j]; if(merged.has(a.id)||merged.has(b.id)||!closePair(a,b))continue;
       let same=true, reason="Cheap match: asset type, location, size and price matched within 5%.";
       try{
-        const result=await llmJson({system:DEDUPE_SYSTEM,messages:[{role:"user",content:JSON.stringify([a,b])}]},(d)=>DedupeSchema.parse(d),`dedupe ${a.id}/${b.id}`);
+        const result=await llmJson({system:DEDUPE_SYSTEM,messages:[{role:"user",content:JSON.stringify([a,b])}],max_tokens:4000,responseSchema:DEDUPE_RESPONSE_SCHEMA},(d)=>DedupeSchema.parse(d),`dedupe ${a.id}/${b.id}`);
         same=result.same_property; reason=result.reason;
       }catch{same=false;}
       if(same){

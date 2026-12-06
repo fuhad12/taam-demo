@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { llmJson } from "@/lib/llm";
 import { listListings, updateBriefMatches } from "@/lib/db";
-import { validateMatch } from "@/lib/schemas";
+import { validateMatch, MATCH_RESPONSE_SCHEMA } from "@/lib/schemas";
 import { MATCH_SYSTEM } from "@/lib/prompts";
 
 export const runtime = "nodejs";
@@ -15,7 +15,7 @@ export async function POST(req: Request) {
     if (listings.length === 0) return NextResponse.json({ error: "No listings found. Run extraction first." }, { status: 400 });
 
     const result = await llmJson(
-      { system: MATCH_SYSTEM, messages: [{ role: "user", content: `Buyer criteria: ${JSON.stringify(criteria)}\n\nListings: ${JSON.stringify(listings)}` }] },
+      { system: MATCH_SYSTEM, messages: [{ role: "user", content: `Buyer criteria: ${JSON.stringify(criteria)}\n\nListings: ${JSON.stringify(listings)}` }], max_tokens: 4000, responseSchema: MATCH_RESPONSE_SCHEMA },
       validateMatch,
       "match listings",
     );

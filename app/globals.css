@@ -598,6 +598,10 @@
 .missing-voice-card-heading small { color:#93a3ad; font-size:.67rem; }
 .missing-voice-card p { margin:0; color:#c1ccd1; font-size:.76rem; line-height:1.6; }
 .missing-voice-card .voice-request-ar { color:#e2d5ad; font-size:.85rem; }
+.extraction-review-summary { display:grid; gap:.45rem; margin:.7rem 0 1rem; padding:.85rem 1rem; border:1px solid rgba(219,166,83,.24); border-radius:10px; background:rgba(77,50,17,.16); color:#e2d6b3; font-size:.78rem; }
+.extraction-review-summary>div { display:grid; gap:.25rem; color:#bdc8cd; }
+.extraction-review-summary ul { display:grid; gap:.25rem; margin:0; padding-left:1.2rem; }
+.extraction-review-summary li { overflow-wrap:anywhere; color:#bdc8cd; line-height:1.5; }
 
 @media (max-width: 1100px) {
   .app-header-inner { flex-wrap: wrap; gap: .35rem 1rem; padding-block: .65rem; }

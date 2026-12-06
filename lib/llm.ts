@@ -1,3 +1,5 @@
+import type { GeminiResponseSchema } from "@/lib/schemas";
+
 const apiKey = process.env.LLM_API_KEY;
 const model = process.env.LLM_MODEL || "gemini-2.5-flash";
 const baseUrl = (process.env.LLM_BASE_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
@@ -9,6 +11,8 @@ export type LLMCallOptions = {
   messages: { role: "user" | "assistant"; content: string }[];
   temperature?: number;
   max_tokens?: number;
+  responseMimeType?: string;
+  responseSchema?: GeminiResponseSchema;
 };
 
 function geminiContents(messages: LLMCallOptions["messages"]) {
@@ -32,7 +36,8 @@ async function geminiCall(opts: LLMCallOptions): Promise<string> {
         temperature: opts.temperature ?? 0.2,
         maxOutputTokens: opts.max_tokens || 4000,
         thinkingConfig: { thinkingBudget: 128 },
-        responseMimeType: /JSON|json/.test(opts.system) ? "application/json" : undefined,
+        responseMimeType: opts.responseMimeType ?? (/JSON|json/.test(opts.system) ? "application/json" : undefined),
+        responseSchema: opts.responseSchema,
       },
     }),
   });
@@ -71,13 +76,23 @@ export function parseExtractedJSONObject(text: string): unknown {
 
 export async function llmJson<T>(opts: LLMCallOptions, validateFn: (data: unknown) => T, label: string): Promise<T> {
   let lastError: unknown;
+  let correction = "";
   for (let attempt = 0; attempt < 2; attempt++) {
+    let text: string;
     try {
-      const text = await llmText(opts);
-      const cleaned = extractJSONObjectText(text);
+      const messages = correction
+        ? [...opts.messages, { role: "user" as const, content: `The previous JSON response failed validation: ${correction}. Return corrected JSON that follows the response schema exactly.` }]
+        : opts.messages;
+      text = await llmText({ ...opts, messages, responseMimeType: "application/json" });
+    } catch (err) {
+      throw new Error(`LLM request failed for ${label}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    try {
       return validateFn(parseExtractedJSONObject(text));
     } catch (err) {
       lastError = err;
+      correction = err instanceof Error ? err.message : String(err);
     }
   }
   throw new Error(`LLM validation failed for ${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
@@ -136,7 +151,8 @@ export async function llmText(opts: LLMCallOptions): Promise<string> {
         temperature: opts.temperature ?? 0.2,
         maxOutputTokens: opts.max_tokens || 4000,
         thinkingConfig: { thinkingBudget: 128 },
-        responseMimeType: /JSON|json/.test(opts.system) ? "application/json" : undefined,
+        responseMimeType: opts.responseMimeType ?? (/JSON|json/.test(opts.system) ? "application/json" : undefined),
+        responseSchema: opts.responseSchema,
       },
     }),
   });

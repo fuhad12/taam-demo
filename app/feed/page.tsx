@@ -38,11 +38,12 @@ export default function FeedPage() {
       const response = await fetch("/api/extract", { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Extraction failed");
+      await fetchData();
       setStage("Checking likely duplicate posts and writing follow-ups…");
       const analysisResponse = await fetch("/api/analyze", { method: "POST" });
       const analysis = await analysisResponse.json();
       if (!analysisResponse.ok) throw new Error(analysis.error || "Analysis failed");
-      setSuccess(`${result.inserted} listing records are ready. ${analysis.duplicate_groups ?? 0} duplicate groups found; ${analysis.missing_fields ?? 0} required details are missing.`);
+      setSuccess(`${result.extracted ?? result.inserted} extracted, ${result.needs_review ?? 0} need review. ${analysis.duplicate_groups ?? 0} duplicate groups found; ${analysis.missing_fields ?? 0} required details are missing.`);
       await fetchData();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Extraction failed"); }
     finally { setExtracting(false); setStage(""); }
@@ -60,6 +61,9 @@ export default function FeedPage() {
   const flaggedCount = listings.filter((listing) => listing.missing_fields?.length).length;
   const reviewCount = listings.filter((listing) => (listing.confidence ?? 0) < .6).length;
   const duplicatesCount = new Set(listings.filter((listing) => listing.duplicate_group_id).map((listing) => listing.duplicate_group_id)).size;
+  const extractionFailurePrefix = "Extraction failed:";
+  const failedExtractionRows = listings.filter((listing) => listing.notes?.startsWith(extractionFailurePrefix));
+  const extractedCount = listings.length - failedExtractionRows.length;
   const missingVoiceNotes = rawMessages.filter((message) => message.media_type === "voice_note" && message.media_status === "missing_audio");
 
   function voiceNoteRequestEnglish(sender: string) {
@@ -75,6 +79,8 @@ export default function FeedPage() {
     {stage && <div className="stage-hint">{stage}</div>}
 
     <section className="feed-metrics"><article><span>Imported messages</span><strong>{loading ? "—" : rawMessages.length}</strong><small>Source chat records</small></article><article><span>Extracted listings</span><strong>{loading ? "—" : listings.length}</strong><small>Hotel · building · land</small></article><article><span>Needs information</span><strong className={flaggedCount ? "metric-amber" : ""}>{loading ? "—" : flaggedCount}</strong><small>Required details not stated</small></article><article><span>Duplicate groups</span><strong>{loading ? "—" : duplicatesCount}</strong><small>Possible repeat posts</small></article></section>
+
+    {!loading && listings.length > 0 && <section className="extraction-review-summary"><b>{extractedCount} extracted, {reviewCount} need review</b>{failedExtractionRows.length > 0 && <div><strong>Failed message IDs and reasons</strong><ul>{failedExtractionRows.map((listing) => <li key={listing.id}><b>Message {listing.source_message_id}:</b> {listing.notes?.slice(extractionFailurePrefix.length).trim()}</li>)}</ul></div>}</section>}
 
     {missingVoiceNotes.length > 0 && <section className="missing-voice-followups"><div className="review-panel-heading"><div><span className="eyebrow">NEEDS FOLLOW-UP</span><h2>{missingVoiceNotes.length} voice note{missingVoiceNotes.length === 1 ? "" : "s"} missing audio</h2><p>These placeholders were excluded from listing extraction. Copy a draft request for the broker.</p></div></div><div className="missing-voice-cards">{missingVoiceNotes.map((message) => { const requestEn = voiceNoteRequestEnglish(message.sender); const requestAr = voiceNoteRequestArabic(message.sender); return <article key={message.id} className="missing-voice-card"><div className="missing-voice-card-heading"><div><b>{message.sender}</b><small>{message.timestamp || "Time not recorded"}</small></div><span className="review-chip is-missing"><CircleAlert size={12} /> Needs follow-up</span></div><p className="voice-request-en">{requestEn}</p><p className="voice-request-ar" lang="ar" dir="rtl">{requestAr}</p><button type="button" className="copy-link" onClick={() => navigator.clipboard.writeText(`${requestEn}\n${requestAr}`)}>Copy bilingual request</button></article>; })}</div></section>}
 

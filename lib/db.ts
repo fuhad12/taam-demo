@@ -3,7 +3,7 @@ import fs from "fs";
 import initSqlJs from "sql.js";
 
 const dataPath = path.join(process.cwd(), "data", "raw_messages.json");
-const sqlitePath = path.join(process.cwd(), "data", "tamm_demo.db");
+const sqlitePath = process.env.TAMM_DEMO_DB_PATH || path.join(process.cwd(), "data", "tamm_demo.db");
 let sqliteDb: any = null;
 
 async function openSQLite() {

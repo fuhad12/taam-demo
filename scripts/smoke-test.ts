@@ -119,6 +119,7 @@ async function missingInfoCheck() {
     let bad = 0;
 
     for (const listing of listings) {
+      if (typeof listing.notes === "string" && listing.notes.startsWith("Extraction failed:")) continue;
       const missing: string[] = [];
       if (!listing.emirate) missing.push("emirate");
       if (!listing.location) missing.push("location");

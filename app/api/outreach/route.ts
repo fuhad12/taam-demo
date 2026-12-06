@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { llmJson } from "@/lib/llm";
 import { addAudit, insertOutreachDraft, listContacts, listListings, listProspects, updateBriefOutreach } from "@/lib/db";
-import { validateProspectOutreach } from "@/lib/schemas";
+import { PROSPECT_OUTREACH_RESPONSE_SCHEMA, validateProspectOutreach } from "@/lib/schemas";
 import { PROSPECT_OUTREACH_SYSTEM } from "@/lib/prompts";
 
 export const runtime = "nodejs";
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     if (!listing) return NextResponse.json({ error: "Choose an existing listing before drafting outreach." }, { status: 400 });
 
     const outreach = await llmJson(
-      { system: PROSPECT_OUTREACH_SYSTEM, messages: [{ role: "user", content: JSON.stringify({ prospect, listing: { asset_type: listing.asset_type, location: listing.location, emirate: listing.emirate, summary_en: listing.summary_en, summary_ar: listing.summary_ar } }) }], max_tokens: 4000 },
+      { system: PROSPECT_OUTREACH_SYSTEM, messages: [{ role: "user", content: JSON.stringify({ prospect, listing: { asset_type: listing.asset_type, location: listing.location, emirate: listing.emirate, summary_en: listing.summary_en, summary_ar: listing.summary_ar } }) }], max_tokens: 4000, responseSchema: PROSPECT_OUTREACH_RESPONSE_SCHEMA },
       validateProspectOutreach,
       "prospect outreach",
     );
