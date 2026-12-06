@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #0f172a;
+  --color-gold: #d4af37;
+}
+
+@layer base {
+  body {
+    @apply bg-navy text-white antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  [dir="rtl"] {
+    direction: rtl;
+  }
+
+  [dir="rtl"] body {
+    text-align: right;
+  }
+
+  [dir="rtl"] .chat-bubble-user {
+    text-align: right;
+    margin-left: auto;
+    margin-right: 1rem;
+    border-radius: 0.75rem 0.75rem 0 0.75rem;
+  }
+
+  [dir="rtl"] .chat-bubble-bot {
+    text-align: right;
+    margin-right: auto;
+    margin-left: 1rem;
+    border-radius: 0.75rem 0.75rem 0.75rem 0;
+  }
+}
+
+@layer components {
+  .chat-bubble-user {
+    @apply bg-gold text-navy px-4 py-2 rounded-lg rounded-tl-none max-w-[85%] inline-block;
+  }
+
+  .chat-bubble-bot {
+    @apply bg-white/10 text-white px-4 py-2 rounded-lg rounded-tr-none max-w-[85%] inline-block border border-white/10;
+  }
+
+  .gold-btn {
+    @apply bg-gold text-navy font-bold px-6 py-2 rounded hover:bg-yellow-400 transition;
+  }
+
+  .gold-btn:disabled {
+    @apply opacity-50 cursor-not-allowed;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}

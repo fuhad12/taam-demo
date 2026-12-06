@@ -1,0 +1,145 @@
+const apiKey = process.env.LLM_API_KEY;
+const model = process.env.LLM_MODEL || "gemini-flash-latest";
+const baseUrl = (process.env.LLM_BASE_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
+
+if (!apiKey) console.warn("[llm] LLM_API_KEY is not set. LLM calls will fail.");
+
+export type LLMCallOptions = {
+  system: string;
+  messages: { role: "user" | "assistant"; content: string }[];
+  temperature?: number;
+  max_tokens?: number;
+};
+
+function geminiContents(messages: LLMCallOptions["messages"]) {
+  return messages.map((message) => ({
+    role: message.role === "assistant" ? "model" : "user",
+    parts: [{ text: message.content }],
+  }));
+}
+
+async function geminiCall(opts: LLMCallOptions): Promise<string> {
+  if (!apiKey) throw new Error("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.");
+
+  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: opts.system }] },
+      contents: geminiContents(opts.messages),
+      generationConfig: {
+        temperature: opts.temperature ?? 0.2,
+        maxOutputTokens: opts.max_tokens || 1000,
+        responseMimeType: /JSON|json/.test(opts.system) ? "application/json" : undefined,
+      },
+    }),
+  });
+
+  if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
+  const data = await response.json();
+  return data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
+}
+
+export function extractJSONObjectText(text: string): string {
+  const withoutFences = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const first = withoutFences.indexOf("{");
+  const last = withoutFences.lastIndexOf("}");
+  if (first >= 0 && last > first) return withoutFences.slice(first, last + 1);
+  return withoutFences;
+}
+
+export function parseExtractedJSONObject(text: string): unknown {
+  const cleaned = extractJSONObjectText(text);
+  if (!cleaned) throw new Error("LLM returned no JSON object");
+
+  let candidate = cleaned
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/,\s*([}\]])/g, "$1")
+    .replace(/([{}[,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)/g, '$1"$2"$3')
+    .replace(/(\"(?:[^\"\\]|\\.)*\"|\b(?:true|false|null|-?\d+(?:\.\d+)?)\b)\s*\n\s*(\"[A-Za-z_][A-Za-z0-9_-]*\"\s*:)/g, "$1,$2");
+
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    candidate = candidate.replace(/'/g, '"');
+    return JSON.parse(candidate);
+  }
+}
+
+export async function llmJson<T>(opts: LLMCallOptions, validateFn: (data: unknown) => T, label: string): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const text = await llmText(opts);
+      const cleaned = extractJSONObjectText(text);
+      return validateFn(parseExtractedJSONObject(text));
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw new Error(`LLM validation failed for ${label}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
+}
+
+export async function llmStream(opts: LLMCallOptions, onToken: (token: string) => void): Promise<string> {
+  if (!apiKey) throw new Error("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.");
+
+  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: opts.system }] },
+      contents: geminiContents(opts.messages),
+      generationConfig: { temperature: opts.temperature ?? 0.2, maxOutputTokens: opts.max_tokens || 1000 },
+    }),
+  });
+  if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
+  if (!response.body) throw new Error("Gemini returned no streaming response body");
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let full = "";
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) continue;
+      try {
+        const data = JSON.parse(trimmed.slice(5).trim());
+        const token = data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
+        if (token) { full += token; onToken(token); }
+      } catch { }
+    }
+  }
+  return full;
+}
+
+export async function llmText(opts: LLMCallOptions): Promise<string> {
+  if (!apiKey) throw new Error("LLM_API_KEY is not configured. Add a Gemini API key to .env.local.");
+
+  const endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: opts.system }] },
+      contents: geminiContents(opts.messages),
+      generationConfig: {
+        temperature: opts.temperature ?? 0.2,
+        maxOutputTokens: opts.max_tokens || 1000,
+        responseMimeType: /JSON|json/.test(opts.system) ? "application/json" : undefined,
+      },
+    }),
+  });
+
+  if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
+  const data = await response.json();
+  return data.candidates?.[0]?.content?.parts?.map((part: { text?: string }) => part.text || "").join("") || "";
+}
