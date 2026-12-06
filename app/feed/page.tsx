@@ -1,276 +1,93 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowRight, Check, ChevronDown, CircleAlert, FileText, LoaderCircle, Search, Sparkles } from "lucide-react";
 import { Listing } from "@/lib/schemas";
 
-interface RawMessage {
-  id: number;
-  sender: string;
-  group_name: string;
-  text: string;
-  language: string;
-  media_type?: string;
-  created_at: string;
-}
-
-interface ListingRow extends Listing {
-  id: number;
-  source_message_id: number;
-  created_at: string;
-}
+interface RawMessage { id: number; sender: string; group_name: string; text: string; language: string; timestamp?: string; media_type?: string; created_at: string }
+interface ListingRow extends Listing { id: number; source_message_id: number; created_at: string }
+type Filter = "all" | "needs_info" | "duplicates" | "review";
 
 export default function FeedPage() {
   const [rawMessages, setRawMessages] = useState<RawMessage[]>([]);
   const [listings, setListings] = useState<ListingRow[]>([]);
-  const [duplicateGroups,setDuplicateGroups]=useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [duplicateGroups, setDuplicateGroups] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [extracting, setExtracting] = useState(false);
-  const [message, setMessage] = useState<{ text: string; type: "info" | "success" | "error" }>({ text: "", type: "info" });
+  const [stage, setStage] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    fetchData();
+  const fetchData = useCallback(async () => {
+    try {
+      const [rawResponse, listingResponse, duplicateResponse] = await Promise.all([fetch("/api/raw-messages"), fetch("/api/listings"), fetch("/api/duplicate-groups")]);
+      if (!rawResponse.ok || !listingResponse.ok || !duplicateResponse.ok) throw new Error("Could not load the review desk. Refresh and try again.");
+      setRawMessages(await rawResponse.json()); setListings(await listingResponse.json()); setDuplicateGroups(await duplicateResponse.json());
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load the review desk."); }
+    finally { setLoading(false); }
   }, []);
 
-  async function fetchData() {
-    const [rawRes, listRes, dupRes] = await Promise.all([
-      fetch("/api/raw-messages"),
-      fetch("/api/listings"),
-      fetch("/api/duplicate-groups"),
-    ]);
-    if (rawRes.ok) setRawMessages(await rawRes.json());
-    if (listRes.ok) setListings(await listRes.json());
-    if (dupRes.ok) setDuplicateGroups(await dupRes.json());
-  }
+  useEffect(() => { void fetchData(); }, [fetchData]);
 
   async function runExtraction() {
-    setExtracting(true);
-    setMessage({ text: "", type: "info" });
+    setExtracting(true); setError(""); setSuccess(""); setStage("Reading imported messages and extracting listing fields…");
     try {
-      const res = await fetch("/api/extract", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Extraction failed");
-      const analyze=await fetch("/api/analyze",{method:"POST"});
-      const analysis=await analyze.json();
-      setMessage({ text: `Extracted ${data.inserted} listings; ${analysis.duplicate_groups||0} duplicate groups; ${analysis.missing_fields||0} missing fields`, type: "success" });
+      const response = await fetch("/api/extract", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Extraction failed");
+      setStage("Checking likely duplicate posts and writing follow-ups…");
+      const analysisResponse = await fetch("/api/analyze", { method: "POST" });
+      const analysis = await analysisResponse.json();
+      if (!analysisResponse.ok) throw new Error(analysis.error || "Analysis failed");
+      setSuccess(`${result.inserted} listing records are ready. ${analysis.duplicate_groups ?? 0} duplicate groups found; ${analysis.missing_fields ?? 0} required details are missing.`);
       await fetchData();
-    } catch (err) {
-      setMessage({ text: err instanceof Error ? err.message : "Extraction failed", type: "error" });
-    } finally {
-      setExtracting(false);
-    }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Extraction failed"); }
+    finally { setExtracting(false); setStage(""); }
   }
 
-  async function resetData() {
-    setExtracting(true);
-    try {
-      const res = await fetch("/api/reset", { method: "POST" });
-      if (!res.ok) throw new Error("Reset failed");
-      await fetchData();
-      setMessage({ text: "Demo data reset. 28 seed messages restored.", type: "success" });
-    } catch (err) {
-      setMessage({ text: "Reset failed", type: "error" });
-    } finally {
-      setExtracting(false);
-    }
-  }
+  const filteredListings = useMemo(() => listings.filter((listing) => {
+    if (filter === "needs_info" && !listing.missing_fields?.length) return false;
+    if (filter === "duplicates" && !listing.duplicate_group_id) return false;
+    if (filter === "review" && (listing.confidence ?? 0) >= .6) return false;
+    const source = rawMessages.find((message) => message.id === listing.source_message_id);
+    const query = search.trim().toLowerCase();
+    return !query || [listing.asset_type, listing.location, listing.emirate, listing.summary_en, listing.summary_ar, source?.sender].some((value) => value?.toLowerCase().includes(query));
+  }), [filter, listings, rawMessages, search]);
 
-  return (
-    <div className="min-h-screen flex flex-col">
-      <header className="border-b border-white/10 bg-navy/80 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-gold rounded flex items-center justify-center">
-              <span className="text-navy font-bold text-xs">T</span>
-            </div>
-            <span className="font-bold text-xl tracking-tight">TAMM AI Desk <span className="text-sm text-white/50">(Demo)</span></span>
-          </div>
-          <nav className="flex gap-6 text-sm text-white/90">
-            <a href="/" className="hover:text-gold transition">Home</a>
-            <a href="/feed" className="text-gold">Feed / Extraction</a>
-            <a href="/chat" className="hover:text-gold transition">Buyer Chat</a>
-          </nav>
-        </div>
-      </header>
+  const flaggedCount = listings.filter((listing) => listing.missing_fields?.length).length;
+  const reviewCount = listings.filter((listing) => (listing.confidence ?? 0) < .6).length;
+  const duplicatesCount = new Set(listings.filter((listing) => listing.duplicate_group_id).map((listing) => listing.duplicate_group_id)).size;
 
-      <main className="max-w-7xl mx-auto px-6 py-8 flex-grow">
-        <div className="flex flex-col lg:flex-row gap-8">
-          <div className="lg:w-1/3 flex flex-col gap-4">
-            <div className="bg-white/5 border border-white/10 rounded-xl p-5 shrink-0">
-              <div className="flex items-center gap-2 mb-3">
-                <span className="text-gold">📋</span>
-                <h3 className="font-bold text-white">Raw Messages ({rawMessages.length})</h3>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={runExtraction}
-                  disabled={extracting}
-                  className="gold-btn flex-1 disabled:opacity-50"
-                >
-                  {extracting ? "⟳ Running..." : "Run Extraction"}
-                </button>
-                <button
-                  onClick={resetData}
-                  className="bg-white/10 text-white hover:bg-white/20 border border-white/10 px-3 py-2 rounded text-sm transition disabled:opacity-50"
-                  disabled={extracting}
-                >
-                  Reset
-                </button>
-              </div>
-              {message.text && (
-                <div className={`mt-3 p-3 rounded text-sm ${
-                  message.type === "success"
-                    ? "bg-green/10 border border-green/20 text-green"
-                    : message.type === "error"
-                    ? "bg-red/10 border border-red/20 text-red"
-                    : "bg-blue/10 border border-blue/20 text-blue"
-                }`}>
-                  {message.text}
-                </div>
-              )}
-            </div>
+  return <main className="feed-page">
+    <div className="page-intro"><div><span className="eyebrow">STEP 02 · REVIEW DESK</span><h1>Imported opportunities</h1><p>Turn broker messages into a source-linked inventory. Missing fields stay blank until a broker confirms them.</p></div><div className="feed-actions"><Link href="/import" className="button-secondary">Import another chat</Link><button type="button" onClick={runExtraction} disabled={extracting || loading || rawMessages.length === 0} className="button-primary">{extracting ? <><LoaderCircle className="spin" size={16} /> Working…</> : <><Sparkles size={16} /> Run extraction</>}</button></div></div>
 
-            <div className="bg-white/5 border border-white/10 rounded-xl p-4 flex-grow overflow-y-auto max-h-[60vh]">
-              <h4 className="font-bold text-white/80 mb-3">Imported broker chat</h4>
-              <div className="space-y-3">
-                {rawMessages.map((msg) => (
-                  <div key={msg.id} className="bg-white/5 border border-white/5 rounded p-3">
-                    <div className="flex justify-between text-xs text-white/50 mb-1">
-                      <span>{msg.sender}</span>
-                      <span>{msg.language}</span>
-                    </div>
-                    <p className="text-sm text-white leading-relaxed">{msg.text}</p>
-                    {msg.media_type === "voice_note" && (
-                      <span className="inline-block mt-2 text-xs bg-amber-500/20 text-amber-200 px-2 py-1 rounded">Voice note, transcribed</span>
-                    )}
-                    {msg.media_type && (
-                      <div className="mt-2">
-                        {msg.media_type.startsWith("image/") ? (
-                          <img src={msg.text} alt="Media" className="max-w-full rounded" />
-                        ) : msg.media_type.startsWith("video/") ? (
-                          <video controls className="w-full rounded">
-                            <source src={msg.text} type={msg.media_type} />
-                            Your browser does not support the video tag.
-                          </video>
-                        ) : (
-                          <a href={msg.text} className="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">
-                            View media
-                          </a>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-                {rawMessages.length === 0 && (
-                  <p className="text-white/50 text-sm italic">No messages. Run seed first.</p>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="lg:w-2/3 flex flex-col gap-4">
-            <div className="bg-white/5 border border-white/10 rounded-xl p-5 shrink-0">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-gold">📊</span>
-                  <h3 className="font-bold text-white">Extracted Listings ({listings.length})</h3>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm border-collapse">
-                  <thead>
-                    <tr className="border-b border-white/10">
-                      <th className="text-left pb-2 text-white/60">Asset</th>
-                      <th className="text-left pb-2 text-white/60">Location</th>
-                      <th className="text-right pb-2 text-white/60">Price</th>
-                      <th className="text-right pb-2 text-white/60">Keys/Units</th>
-                      <th className="text-right pb-2 text-white/60">Confidence</th>
-                      <th className="text-right pb-2 text-white/60">Status</th>
-                      <th className="text-left pb-2 text-white/60">EN / AR summary</th>
-                      <th className="text-left pb-2 text-white/60">Needs info</th>
-                      <th className="text-left pb-2 text-white/60">Sources</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {listings.map((l) => (
-                      <tr
-                        key={l.id}
-                        className={`border-b border-white/5 hover:bg-white/5 transition ${
-                          l.confidence! < 0.6 ? "bg-red/5" : ""
-                        }`}
-                      >
-                        <td className="py-2 text-white">
-                          {l.asset_type ? (
-                            <span className="capitalize">{l.asset_type.replace(/_/g, " ")}</span>
-                          ) : (
-                            <span className="text-white/40">null</span>
-                          )}
-                        </td>
-                        <td className="py-2 text-white">
-                          {l.emirate && l.location ? `${l.emirate}, ${l.location}` : l.emirate || l.location || <span className="text-white/40">null</span>}
-                        </td>
-                        <td className="py-2 text-right text-white">
-                          {l.price_aed != null ? `AED ${l.price_aed.toLocaleString()}` : <span className="text-white/40">null</span>}
-                        </td>
-                        <td className="py-2 text-right text-white">
-                          {(l.keys ?? l.units) != null ? `${l.keys ?? l.units}` : <span className="text-white/40">null</span>}
-                        </td>
-                        <td className="py-2 text-right">
-                          <span
-                            className={`px-2 py-0.5 rounded text-xs font-bold ${
-                              l.confidence! >= 0.6 ? "bg-green/20 text-green" : "bg-red/20 text-red"
-                            }`}
-                          >
-                            {(l.confidence ?? 0).toFixed(2)}
-                          </span>
-                        </td>
-                        <td className="py-2 text-right">
-                          {l.confidence! < 0.6 ? (
-                            <span className="text-red text-xs">Needs review</span>
-                          ) : (
-                            <span className="text-green text-xs">OK</span>
-                          )}
-                        </td>
-                        <td className="py-2 text-white max-w-[260px]">
-                          <p className="text-xs">{l.summary_en || "—"}</p>
-                          <p className="text-xs mt-1 text-right" dir="rtl">{l.summary_ar || "—"}</p>
-                        </td>
-                        <td className="py-2 text-white">
-                          {l.missing_fields?.length ? (
-                            <div className="flex flex-wrap gap-1">{l.missing_fields.map((field) => <span key={field} className="text-[11px] bg-amber-500/20 text-amber-200 px-2 py-1 rounded">Needs info: {field}</span>)}</div>
-                          ) : <span className="text-green text-xs">Complete</span>}
-                          {l.follow_up_en && <p className="text-[11px] text-white/60 mt-1">{l.follow_up_en}</p>}
-                          {l.follow_up_ar && <p className="text-[11px] text-white/60 mt-1 text-right" dir="rtl">{l.follow_up_ar}</p>}
-                          {(l.follow_up_en || l.follow_up_ar) && <button onClick={() => navigator.clipboard.writeText(`${l.follow_up_en||""}\n${l.follow_up_ar||""}`)} className="mt-2 text-[11px] border border-white/20 px-2 py-1 rounded">Copy follow-up</button>}
-                        </td>
-                        <td className="py-2 text-white">
-                          {l.duplicate_group_id ? (
-                            (() => { const group=duplicateGroups.find((g:any)=>g.id===l.duplicate_group_id); const sourceCount=group?.source_listing_ids?.length||2; return <div><span className="text-xs bg-gold/20 text-gold px-2 py-1 rounded">{sourceCount} posts merged</span>{group?.source_listing_ids?.length>0&&<p className="text-[10px] text-white/50 mt-1">Sources: {group.source_listing_ids.join(", ")}</p>}</div>; })()
-                          ) : <span className="text-white/40 text-xs">Single source</span>}
-                        </td>
-                      </tr>
-                    ))}
-                    {listings.length === 0 && (
-                      <tr>
-                        <td colSpan={9} className="py-4 text-center text-white/50">
-                          No listings yet. Run extraction.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+    {(error || success || stage) && <div role={error ? "alert" : "status"} className={`action-feedback ${error ? "feedback-error" : "feedback-success"}`}>{extracting && <LoaderCircle className="spin" size={16} />}{error || success || stage}</div>}
+    {stage && <div className="stage-hint">{stage}</div>}
 
-            <div className="bg-white/5 border border-white/10 rounded-xl p-4 flex-grow">
-              <h4 className="font-bold text-white/80 mb-3">Notes</h4>
-              <ul className="text-sm text-white/60 space-y-2">
-                <li>Rows under 0.6 confidence are highlighted "Needs review".</li>
-                <li>Null values mean the field was not stated — nothing is invented.</li>
-                <li>Arabic messages extract to the same schema.</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </main>
-    </div>
-  );
+    <section className="feed-metrics"><article><span>Imported messages</span><strong>{loading ? "—" : rawMessages.length}</strong><small>Source chat records</small></article><article><span>Extracted listings</span><strong>{loading ? "—" : listings.length}</strong><small>Hotel · building · land</small></article><article><span>Needs information</span><strong className={flaggedCount ? "metric-amber" : ""}>{loading ? "—" : flaggedCount}</strong><small>Required details not stated</small></article><article><span>Duplicate groups</span><strong>{loading ? "—" : duplicatesCount}</strong><small>Possible repeat posts</small></article></section>
+
+    <section className="review-panel">
+      <div className="review-panel-heading"><div><span className="eyebrow">LISTING INVENTORY</span><h2>Review extracted fields</h2><p>Open a row to check its bilingual summary, source message and follow-up.</p></div><Link href="/api/export/csv" className="export-link">Export CSV <ArrowRight size={14} /></Link></div>
+      <div className="review-tools"><label className="search-field"><Search size={16} /><input aria-label="Search listings" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search location, asset or broker" /></label><div className="filter-row" aria-label="Filter listings">{([ ["all", "All listings"], ["needs_info", "Needs info"], ["duplicates", "Duplicates"], ["review", "Needs review"] ] as [Filter, string][]).map(([value, label]) => <button type="button" key={value} onClick={() => setFilter(value)} className={`filter-chip ${filter === value ? "is-selected" : ""}`}>{label}{value === "all" && <span>{listings.length}</span>}</button>)}</div></div>
+      {loading ? <div className="empty-state"><LoaderCircle className="spin" size={20} /> Loading imported data…</div> : listings.length === 0 ? <div className="empty-state"><FileText size={22} /><b>No listings to review yet</b><p>Import a broker chat, then run extraction to create the inventory.</p><Link href="/import" className="button-primary">Import a sample chat <ArrowRight size={15} /></Link></div> : filteredListings.length === 0 ? <div className="empty-state"><Search size={20} /><b>No listings match this view</b><p>Clear the search or choose a different filter.</p></div> : <div className="listing-table-wrap"><table className="listing-table"><thead><tr><th>Opportunity</th><th>Location</th><th>Scale</th><th>Asking price</th><th>AI confidence</th><th>Review status</th><th><span className="sr-only">Details</span></th></tr></thead><tbody>{filteredListings.map((listing) => {
+        const source = rawMessages.find((message) => message.id === listing.source_message_id);
+        const group = duplicateGroups.find((item) => item.id === listing.duplicate_group_id);
+        const lowConfidence = (listing.confidence ?? 0) < .6;
+        return <tr key={listing.id}>
+          <td><b className="asset-name">{listing.asset_type?.replace(/_/g, " ") || "Unclassified"}</b><small>{source?.sender || "Imported broker"}</small></td>
+          <td>{[listing.emirate, listing.location].filter(Boolean).join(", ") || <span className="missing-value">Not stated</span>}</td>
+          <td>{listing.keys != null ? `${listing.keys} keys` : listing.units != null ? `${listing.units} units` : <span className="missing-value">Not stated</span>}</td>
+          <td>{listing.price_aed != null ? `AED ${listing.price_aed.toLocaleString()}` : <span className="missing-value">Not stated</span>}</td>
+          <td><span className={`confidence-chip ${lowConfidence ? "is-low" : ""}`}>{(listing.confidence ?? 0).toFixed(2)}</span></td>
+          <td>{listing.missing_fields?.length ? <span className="review-chip is-missing"><CircleAlert size={12} /> {listing.missing_fields.length} missing</span> : lowConfidence ? <span className="review-chip is-review">Needs review</span> : <span className="review-chip is-ready"><Check size={12} /> Ready</span>}</td>
+          <td><details className="listing-details"><summary aria-label={`Show details for listing ${listing.id}`}><ChevronDown size={15} /></summary><div className="listing-detail-content"><div className="detail-source"><b>Original message · {source?.sender || "Broker"}</b><p>{source?.text || "Source message unavailable."}</p></div><div className="detail-summaries"><section><b>English summary</b><p>{listing.summary_en || "Summary not generated yet."}</p></section><section dir="rtl"><b>الملخص بالعربية</b><p>{listing.summary_ar || "لم يُنشأ الملخص بعد."}</p></section></div>{listing.missing_fields?.length ? <div className="missing-detail"><b>Broker follow-up · copy only</b><div className="detail-summaries"><p>{listing.follow_up_en}</p><p dir="rtl">{listing.follow_up_ar}</p></div><button type="button" onClick={() => navigator.clipboard.writeText(`${listing.follow_up_en || ""}\n${listing.follow_up_ar || ""}`)} className="copy-link">Copy follow-up</button></div> : null}{group && <div className="duplicate-detail"><b>{group.source_listing_ids?.length || 2} posts grouped as a likely duplicate</b><p>{group.reason}</p><small>Source listing IDs: {group.source_listing_ids?.join(", ")}</small></div>}{(listing.summary_en?.startsWith("Template fallback:") || listing.summary_ar?.startsWith("صياغة احتياطية بالقالب:")) && <span className="fallback-label">Template fallback · verify with an advisor</span>}</div></details></td>
+        </tr>;
+      })}</tbody></table></div>}
+    </section>
+
+    <details className="source-messages-panel"><summary><span><b>Imported broker chat</b><small>{rawMessages.length} source messages · select to inspect</small></span><ChevronDown size={17} /></summary><div className="source-message-list">{rawMessages.map((message) => <article key={message.id}><div><b>{message.sender}</b><span>{message.language?.toUpperCase()} · {message.timestamp || "Imported"}</span></div><p dir={message.language === "ar" ? "rtl" : "auto"}>{message.text}</p>{message.media_type === "voice_note" && <small>Voice note, transcribed</small>}</article>)}</div></details>
+  </main>;
 }

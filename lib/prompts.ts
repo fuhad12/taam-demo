@@ -25,12 +25,14 @@ Explain reasons and concerns briefly. Only use listing_ids from the provided arr
 
 export const BRIEF_SYSTEM = `From the conversation, produce a short investor brief as JSON matching the schema.
 Summarize the buyer in 2 to 3 sentences, fill the criteria (null if unknown), list any red flags
-(unclear funds, representative without mandate, unrealistic yield) and a recommended next step for a senior advisor.
+(unclear funds, representative without mandate, target yield of 20% or higher, or a requested close in under one month) and a recommended next step for a senior advisor. Flag an aggressive yield or timeline clearly without rejecting the brief.
 `;
 
 export const OUTREACH_SYSTEM = `Draft a short, respectful, personalized first message from TAMM Real Estate to a FICTIONAL family office or hospitality fund described in the input. Include a clear opt-out line such as “If this is not relevant, you may opt out.” Do not claim past deals or guarantees. Under 90 words each. Return English and natural Gulf-appropriate Arabic. Preview only.`;
 
-export const SUMMARY_FLAG_SYSTEM = `For each extracted listing, write summary_en and summary_ar (2 sentences each, formal, factual; Arabic natural Gulf Modern Standard Arabic). List missing_fields using required fields. For hotel: emirate, location, keys, price_aed, yield_pct, contact. For building: emirate, location, units, price_aed, contact. For land: emirate, location, plot area or zoning in notes, price_aed, contact. If missing, write one polite broker follow-up question in follow_up_en and follow_up_ar. Never invent facts. Return JSON with summary_en, summary_ar, missing_fields, follow_up_en, follow_up_ar.`;
+export const SUMMARY_FLAG_SYSTEM = `You receive one extracted property listing. Return only JSON with summary_en, summary_ar, missing_fields, follow_up_en, and follow_up_ar. Write each summary in two formal, factual sentences. Write summary_ar and follow_up_ar in natural, fluent Arabic (Modern Standard Arabic suitable for Gulf business use); do not include English field names, English labels, or transliterated schema keys in Arabic text. Preserve proper nouns, locations, numbers, and currency as provided. Never invent facts.
+
+List missing_fields using these exact schema keys: emirate, location, keys, price_aed, yield_pct, contact for hotels; emirate, location, units, price_aed, contact for buildings; emirate, location, plot area or zoning in notes, price_aed, contact for land. If information is missing, ask one polite, concise broker follow-up question in English and one natural Arabic question. If nothing is missing, set both follow-ups to null.`;
 
 export const DEDUPE_SYSTEM = `You receive two listings that may describe the same property posted by different people or at different times. Return JSON: { "same_property": boolean, "confidence": 0 to 1, "reason": string }. Treat them as the same only if asset type, location and size match and the price is within 5%. When unsure, answer false.`;
 

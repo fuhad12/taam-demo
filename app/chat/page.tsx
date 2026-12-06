@@ -1,220 +1,93 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { ArrowRight, Languages, LoaderCircle, MessageCircle, Plus, Send, ShieldCheck } from "lucide-react";
 
-interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
+interface ChatMessage { role: "user" | "assistant"; content: string }
 
 export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [briefing, setBriefing] = useState(false);
   const [language, setLanguage] = useState<"en" | "ar">("en");
   const [qualified, setQualified] = useState(false);
-  const [dir, setDir] = useState("ltr");
+  const [error, setError] = useState("");
+  const [briefId, setBriefId] = useState<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  useEffect(() => {
-    setDir(language === "ar" ? "rtl" : "ltr");
-    document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
-    document.documentElement.lang = language === "ar" ? "ar" : "en";
-  }, [language]);
+  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
   function startNewBuyer() {
-    setMessages([]);
-    setInput("");
-    setStreaming(false);
-    setQualified(false);
-    setLanguage("en");
-    document.documentElement.dir = "ltr";
-    document.documentElement.lang = "en";
+    setMessages([]); setInput(""); setStreaming(false); setQualified(false); setError(""); setBriefId(null);
   }
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!input.trim() || streaming) return;
 
-    const userMsg: ChatMessage = { role: "user", content: input };
-    setMessages((prev) => [...prev, userMsg]);
-    setInput("");
-    setStreaming(true);
-
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!input.trim() || streaming || briefing) return;
+    const userMessage: ChatMessage = { role: "user", content: input.trim() };
+    const conversation = [...messages, userMessage];
+    setMessages([...conversation, { role: "assistant", content: "" }]);
+    setInput(""); setStreaming(true); setError(""); setQualified(false); setBriefId(null);
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: [...messages, userMsg],
-          language,
-        }),
-      });
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const stage = body.stage ? ` [${body.stage}]` : "";
-        const details = body.details ? `\n${typeof body.details === "string" ? body.details : JSON.stringify(body.details)}` : "";
-        throw new Error(`${body.error || "Brief generation failed"}${stage}${details}`);
+      const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: conversation, language }) });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || "The assistant could not reply. Please try again.");
       }
-      const data = await res.json();
-      window.location.href = `/brief/${data.id}`;
-    } catch (err) {
-      setStreaming(false);
-      alert("Chat error: " + (err instanceof Error ? err.message : "Unknown error"));
-    }
+      if (!response.body) throw new Error("The assistant returned an empty response.");
+      const reader = response.body.getReader(); const decoder = new TextDecoder(); let reply = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        reply += decoder.decode(value, { stream: true });
+        if (reply.includes("[[CHAT_ERROR]]")) throw new Error(reply.slice(reply.indexOf("[[CHAT_ERROR]]") + "[[CHAT_ERROR]]".length).trim() || "The assistant could not reply.");
+        const isQualified = reply.includes("[[QUALIFIED]]");
+        const visibleReply = reply.replace("[[QUALIFIED]]", "").trim();
+        setMessages((current) => current.map((message, index) => index === current.length - 1 ? { role: "assistant", content: visibleReply } : message));
+        if (isQualified) setQualified(true);
+      }
+      if (!reply.trim()) throw new Error("The assistant returned an empty response. Try again.");
+      if (reply.includes("[[QUALIFIED]]")) setQualified(true);
+    } catch (reason) {
+      setMessages((current) => current[current.length - 1]?.content ? current : current.slice(0, -1));
+      setError(reason instanceof Error ? reason.message : "The assistant could not reply.");
+    } finally { setStreaming(false); }
   }
 
   async function generateBrief() {
+    if (!qualified || briefing) return;
+    setBriefing(true); setError("");
     try {
-      const res = await fetch("/api/brief", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: messages, language }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const stage = body.stage ? ` [${body.stage}]` : "";
-        const details = body.details ? `\n${typeof body.details === "string" ? body.details : JSON.stringify(body.details)}` : "";
-        throw new Error(`${body.error || "Brief generation failed"}${stage}${details}`);
+      const response = await fetch("/api/brief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transcript: messages, language }) });
+      const data = await response.json();
+      if (!response.ok) {
+        const stage = data.stage ? ` · ${data.stage}` : "";
+        const details = data.details ? `: ${typeof data.details === "string" ? data.details : JSON.stringify(data.details)}` : "";
+        throw new Error(`${data.error || "Brief generation failed"}${stage}${details}`);
       }
-      const data = await res.json();
-      window.location.href = `/brief/${data.id}`;
-    } catch (err) {
-      alert("Failed to generate brief: " + (err instanceof Error ? err.message : "Unknown error"));
-    }
+      setBriefId(data.id);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Brief generation failed."); }
+    finally { setBriefing(false); }
   }
 
-  return (
-    <div className="min-h-screen flex flex-col" dir={dir} lang={language}>
-      <header className="border-b border-white/10 bg-navy/80 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-gold rounded flex items-center justify-center">
-              <span className="text-navy font-bold text-xs">T</span>
-            </div>
-            <span className="font-bold text-xl tracking-tight">TAMM AI Desk <span className="text-sm text-white/50">(Demo)</span></span>
-          </div>
-          <nav className="flex gap-6 text-sm text-white/90">
-            <a href="/" className="hover:text-gold transition">Home</a>
-            <a href="/feed" className="hover:text-gold transition">Feed / Extraction</a>
-            <a href="/chat" className="text-gold">Buyer Chat</a>
-          </nav>
+  return <main className="chat-page" dir={language === "ar" ? "rtl" : "ltr"} lang={language}>
+    <div className="page-intro"><div><span className="eyebrow">STEP 03 · BUYER QUALIFICATION</span><h1>Build a buyer brief</h1><p>Qualify a fictional investor in English or Arabic. The advisor brief is saved only after the conversation is complete.</p></div><button type="button" onClick={startNewBuyer} className="button-secondary"><Plus size={16} /> New buyer</button></div>
+    <div className="chat-layout">
+      <aside className="chat-guide"><div className="language-control"><span><Languages size={16} /> Reply language</span><div><button type="button" aria-pressed={language === "en"} onClick={() => setLanguage("en")} className={language === "en" ? "is-selected" : ""}>English</button><button type="button" aria-pressed={language === "ar"} onClick={() => setLanguage("ar")} className={language === "ar" ? "is-selected" : ""}>العربية</button></div></div><span className="eyebrow">WHAT WE’LL CONFIRM</span><ol className="qualification-steps">{(language === "ar" ? ["فئة الأصل والإمارة المفضلة", "الميزانية والجاهزية المالية", "العائد المستهدف أو الحد الأدنى للغرف", "المشتري المباشر أم ممثل عنه", "الجدول الزمني للاستحواذ"] : ["Asset class and preferred emirate", "Budget and capital readiness", "Target yield or minimum key count", "Principal buyer or representative", "Acquisition timeline"]).map((step, index) => <li key={step}><span>{String(index + 1).padStart(2, "0")}</span>{step}</li>)}</ol><div className="privacy-note"><ShieldCheck size={15} /><span>{language === "ar" ? "لن تتم مشاركة أي بيانات اتصال خاصة بالبائعين." : "Seller and broker contacts are never shown to buyers."}</span></div></aside>
+
+      <section className="chat-card" aria-label="Buyer qualification chat">
+        <div className="chat-card-head"><div><span className="chat-status-dot" /><span>{language === "ar" ? "جلسة تأهيل جديدة" : "New qualification session"}</span></div><span className="chat-session-tag">{messages.length ? `${Math.ceil(messages.length / 2)} replies` : "Ready"}</span></div>
+        <div className="chat-transcript" aria-live="polite">
+          {messages.length === 0 && <div className="chat-empty"><span><MessageCircle size={22} /></span><h2>{language === "ar" ? "ابدأ محادثة جديدة" : "Start a new conversation"}</h2><p>{language === "ar" ? "أجب بإيجاز أو أخبرنا عن تفاصيل استثمارك." : "Answer naturally. Share what you know; the advisor can follow up on anything missing."}</p><div className="suggested-prompt">{language === "ar" ? "مثال: أبحث عن فندق في دبي بميزانية ١٠٠ مليون درهم" : "Try: I’m looking for a hotel in Dubai"}</div></div>}
+          {messages.map((message, index) => message.content ? <div key={index} className={`chat-message-row ${message.role === "user" ? "from-user" : "from-assistant"}`}><span className="message-role">{message.role === "user" ? language === "ar" ? "المستثمر" : "INVESTOR" : "TAMM AI"}</span><div className={message.role === "user" ? "chat-bubble-user" : "chat-bubble-bot"}>{message.content}</div></div> : streaming && index === messages.length - 1 ? <div key={index} className="chat-thinking"><LoaderCircle className="spin" size={15} />{language === "ar" ? "يكتب المساعد…" : "The assistant is replying…"}</div> : null)}
+          <div ref={messagesEndRef} />
         </div>
-      </header>
-
-      <main className="max-w-3xl mx-auto px-6 py-8 flex-grow">
-        <div className="flex justify-between items-end mb-6">
-          <div className="flex items-center gap-3">
-            <span className="text-white/70 text-sm">Language:</span>
-            <button
-              onClick={() => setLanguage("en")}
-              className={`px-3 py-1 rounded text-sm font-medium transition ${
-                language === "en" ? "bg-gold text-navy" : "bg-white/10 text-white border border-white/10"
-              }`}
-            >
-              EN
-            </button>
-            <button
-              onClick={() => setLanguage("ar")}
-              className={`px-3 py-1 rounded text-sm font-medium transition ${
-                language === "ar" ? "bg-gold text-navy" : "bg-white/10 text-white border border-white/10"
-              }`}
-            >
-              AR
-            </button>
-          </div>
-          <button
-            onClick={startNewBuyer}
-            className="bg-white/10 text-white hover:bg-white/20 border border-white/10 px-4 py-2 rounded text-sm transition flex items-center gap-2"
-          >
-            🔄 New Buyer
-          </button>
-        </div>
-
-        <div className="bg-white/5 border border-white/10 rounded-xl p-6 flex-grow mb-6 overflow-y-auto max-h-[60vh]">
-          <div className="space-y-6">
-            {messages.length === 0 && (
-              <div className="text-center text-white/60 py-10">
-                <span className="text-gold">💬</span>
-                <p>Start the conversation in English or Arabic.</p>
-              </div>
-            )}
-            {messages.map((msg, i) => (
-              <div
-                key={i}
-                className={`flex ${
-                  msg.role === "user" ? "justify-end" : "justify-start"
-                }`}
-              >
-                <div
-                  className={`px-4 py-2 rounded-lg max-w-[85%] inline-block ${
-                    msg.role === "user"
-                      ? "chat-bubble-user"
-                      : "chat-bubble-bot"
-                  }`}
-                >
-                  {msg.content}
-                </div>
-              </div>
-            ))}
-            {streaming && (
-              <div className="flex justify-start">
-                <div className="chat-bubble-bot animate-pulse">
-                  <span className="flex gap-1">
-                    <span className="w-1.5 h-1.5 bg-white rounded-full animate-bounce"></span>
-                    <span className="w-1.5 h-1.5 bg-white rounded-full animate-bounce" style={{ animationDelay: "0.1s" }}></span>
-                    <span className="w-1.5 h-1.5 bg-white rounded-full animate-bounce" style={{ animationDelay: "0.2s" }}></span>
-                  </span>
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="border-t border-white/10 pt-6">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            disabled={streaming}
-            dir={language === "ar" ? "rtl" : "ltr"}
-            placeholder={language === "ar" ? "اكتب رسالتك هنا..." : "Type your message..."}
-            className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/40 focus:outline-none focus:border-gold transition disabled:opacity-50"
-            style={{ textAlign: language === "ar" ? "right" : "left" }}
-          />
-          <div className="flex justify-end mt-3">
-            <button
-              type="submit"
-              disabled={streaming || !input.trim()}
-              className="px-5 py-2 text-sm font-bold transition disabled:opacity-50 gold-btn"
-            >
-              {streaming ? "⟳ Sending" : language === "ar" ? "إرسال" : "Send"}
-            </button>
-          </div>
-        </form>
-
-        {qualified && !streaming && (
-          <div className="mt-6 flex gap-3">
-            <button
-              onClick={generateBrief}
-              className="gold-btn flex-1"
-            >
-              Generate Investor Brief
-            </button>
-            <button
-              onClick={startNewBuyer}
-              className="bg-white/10 text-white hover:bg-white/20 border border-white/10 px-4 py-2 rounded text-sm transition"
-            >
-              Start New Buyer
-            </button>
-          </div>
-        )}
-      </main>
+        {error && <div className="action-feedback feedback-error" role="alert">{error}</div>}
+        {qualified && !briefId && <div className="qualified-banner"><div><b>{language === "ar" ? "اكتمل التأهيل" : "Buyer qualification complete"}</b><span>{language === "ar" ? "أنشئ موجز المستثمر للمراجعة." : "Generate the investor brief and review the matching opportunities."}</span></div><button type="button" onClick={generateBrief} disabled={briefing} className="button-primary">{briefing ? <><LoaderCircle className="spin" size={16} /> Preparing…</> : <>{language === "ar" ? "إنشاء موجز" : "Generate brief"}<ArrowRight size={15} /></>}</button></div>}
+        {briefId && <div className="qualified-banner"><div><b>{language === "ar" ? "الموجز جاهز" : "Brief ready to review"}</b><span>{language === "ar" ? "تم حفظ الموجز ويمكن مراجعته الآن." : "The brief has been saved with the conversation."}</span></div><a href={`/brief/${briefId}`} className="button-primary">{language === "ar" ? "عرض الموجز" : "Open investor brief"}<ArrowRight size={15} /></a></div>}
+        <form onSubmit={handleSubmit} className="chat-composer"><textarea value={input} onChange={(event) => setInput(event.target.value)} disabled={streaming || briefing} dir={language === "ar" ? "rtl" : "ltr"} placeholder={language === "ar" ? "اكتب رد المستثمر هنا…" : "Type the investor’s reply…"} aria-label={language === "ar" ? "رد المستثمر" : "Investor reply"} rows={2} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><button type="submit" className="button-primary" disabled={!input.trim() || streaming || briefing} aria-label={language === "ar" ? "إرسال الرد" : "Send reply"}>{streaming ? <LoaderCircle className="spin" size={17} /> : <Send size={16} />}<span>{language === "ar" ? "إرسال" : "Send"}</span></button><small>Enter to send · Shift + Enter for a new line</small></form>
+      </section>
     </div>
-  );
+  </main>;
 }

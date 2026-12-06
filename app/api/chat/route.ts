@@ -25,7 +25,7 @@ export async function POST(req: Request) {
           );
           controller.close();
         } catch (err) {
-          controller.enqueue(encoder.encode(`\n[Chat provider error: ${err instanceof Error ? err.message : "Chat provider failed"}]`));
+          controller.enqueue(encoder.encode(`\n[[CHAT_ERROR]]${err instanceof Error ? err.message : "Chat provider failed"}`));
           controller.close();
         }
       },

@@ -24,7 +24,7 @@ Then open `http://localhost:3000`.
 
 ## Environment
 
-Copy `.env.local` from `.env.example` and set `LLM_API_KEY` to a Gemini API key. `LLM_MODEL` defaults to `gemini-flash-latest`. The demo database is saved to `data/tamm_demo.db`.
+Copy `.env.local` from `.env.example` and set `LLM_API_KEY` to a Gemini API key. `LLM_MODEL` defaults to `gemini-2.5-flash`. The demo database is saved to `data/tamm_demo.db`.
 
 ## Project Structure
 

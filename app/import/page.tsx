@@ -1,38 +1,97 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { ChangeEvent, useState } from "react";
+import { ArrowRight, Check, FileArchive, FileText, LoaderCircle, Upload } from "lucide-react";
 
-type ParsedMessage = { id:number; timestamp:string; sender:string; text:string; language:string; media_type?:string; media_id?:string };
+type ParsedMessage = { id: number; timestamp: string; sender: string; text: string; language: string; media_type?: string };
 
 export default function ImportPage() {
-  const [messages,setMessages]=useState<ParsedMessage[]>([]);
-  const [loading,setLoading]=useState(false);
-  const [error,setError]=useState("");
+  const [messages, setMessages] = useState<ParsedMessage[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [fileName, setFileName] = useState("");
 
   async function upload(file: File) {
-    setLoading(true); setError("");
+    setLoading(true); setError(""); setNotice(""); setFileName(file.name);
     try {
-      const form = new FormData(); form.append("file",file);
-      const res=await fetch("/api/import",{method:"POST",body:form});
-      const data=await res.json(); if(!res.ok) throw new Error(data.error||"Import failed");
+      const form = new FormData(); form.append("file", file);
+      const response = await fetch("/api/import", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Import failed");
       setMessages(data.messages);
-    } catch(err){setError(err instanceof Error?err.message:"Import failed");} finally{setLoading(false);}
+      setNotice(`${data.count} messages imported and ready to review.`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Import failed"); }
+    finally { setLoading(false); }
   }
 
-  async function loadSample(name:string) {
-    setLoading(true); setError("");
+  async function loadSample(name: string) {
+    setLoading(true); setError(""); setNotice(""); setFileName(name);
     try {
-      const res=await fetch(`/api/import/sample?name=${encodeURIComponent(name)}`);
-      const data=await res.json();
-      if(!res.ok||!data.ok) throw new Error(data.error||"Import failed");
+      const response = await fetch(`/api/import/sample?name=${encodeURIComponent(name)}`);
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Sample import failed");
       setMessages(data.messages);
-    } catch(err){setError(err instanceof Error?err.message:"Import failed");}
-    finally{setLoading(false);}
+      setNotice(`${data.count} sample messages imported and ready to review.`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Sample import failed"); }
+    finally { setLoading(false); }
   }
 
-  return <div className="min-h-screen flex flex-col"><header className="border-b border-white/10 px-6 py-4 flex justify-between"><b>TAMM AI Desk (Demo)</b><nav className="flex gap-4 text-sm"><a href="/feed">Feed</a><a href="/match">Match</a><a href="/prospects">Prospects</a></nav></header>
-    <main className="max-w-6xl mx-auto px-6 py-8 w-full"><h1 className="text-3xl font-bold mb-2">Import broker WhatsApp chat</h1><p className="text-white/60 mb-6">Manually exported chat only — no live WhatsApp connection.</p>
-      <div className="flex gap-3 mb-6"><label className="gold-btn cursor-pointer">Upload .txt<input type="file" accept=".txt,.zip,text/plain" className="hidden" onChange={(e)=>e.target.files?.[0]&&upload(e.target.files[0])}/></label><button onClick={()=>loadSample("tamm-mixed-export.txt")} className="bg-white/10 px-4 py-2 rounded">Load 40-line sample</button><button onClick={()=>loadSample("tamm-small-export.txt")} className="bg-white/10 px-4 py-2 rounded">Load small sample</button></div>
-      {error&&<div className="bg-red-500/10 border border-red-500/20 p-3 rounded mb-4 text-red-200">{error}</div>}{loading&&<p>Parsing export…</p>}
-      {messages.length>0&&<><div className="flex justify-between mb-3"><h2 className="font-bold">Parsed messages ({messages.length})</h2><a href="/feed" className="gold-btn">Run extraction</a></div><div className="grid md:grid-cols-2 gap-3">{messages.map(m=><article key={m.id} className="bg-white/5 border border-white/10 rounded p-4"><div className="text-xs text-white/50 flex justify-between"><span>{m.sender}</span><span>{m.timestamp}</span></div><p className="mt-2 text-sm whitespace-pre-line">{m.text}</p>{m.media_type&&<div className="mt-2"><span className="inline-block text-xs bg-amber-500/20 text-amber-200 px-2 py-1 rounded">Voice note, transcribed</span>{m.media_id&&<p className="text-xs text-white/60 mt-2">Stub transcript: {m.media_id.endsWith("01")?"Arabic: 82-key Deira hotel, AED 78M, yield not confirmed.":m.media_id.endsWith("02")?"Arabic: JVC whole building, 72 units, AED 52M.":"English: Meydan G+20 plot, 18,000 sqft, price pending."}</p>}</div>}</article>)}</div></>}</main></div>;
+  async function runExtraction() {
+    setExtracting(true); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/extract", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Listing extraction failed");
+      const analysisResponse = await fetch("/api/analyze", { method: "POST" });
+      const analysis = await analysisResponse.json();
+      if (!analysisResponse.ok) throw new Error(analysis.error || "Listing analysis failed");
+      setNotice(`Ready for review: ${data.inserted} listings, ${analysis.duplicate_groups ?? 0} duplicate groups and ${analysis.missing_fields ?? 0} missing details.`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Extraction failed"); }
+    finally { setExtracting(false); }
+  }
+
+  function onFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (file) void upload(file);
+    event.target.value = "";
+  }
+
+  const arabicCount = messages.filter((message) => message.language === "ar" || message.language === "mixed").length;
+  const voiceCount = messages.filter((message) => message.media_type === "voice_note").length;
+
+  return <main className="import-page">
+    <div className="page-intro"><div><span className="eyebrow">STEP 01 · BROKER INTAKE</span><h1>Import a broker chat</h1><p>Start with a manually exported WhatsApp conversation. This demo uses sample data and has no live WhatsApp connection.</p></div><div className="page-intro-badge"><FileArchive size={17} /> TXT or ZIP export</div></div>
+
+    <section className="import-workspace">
+      <div className="import-source-panel">
+        <div className="panel-heading"><span className="panel-icon"><Upload size={18} /></span><div><h2>Choose a chat export</h2><p>TXT exports and ZIP files that contain a TXT export are supported.</p></div></div>
+        <label className={`upload-zone ${loading ? "is-loading" : ""}`}>
+          {loading ? <LoaderCircle className="spin" size={24} /> : <Upload size={23} />}
+          <strong>{loading ? "Reading the chat…" : "Select a WhatsApp export"}</strong>
+          <span>Choose a .txt or .zip file from your device</span>
+          <input type="file" accept=".txt,.zip,text/plain,application/zip" disabled={loading || extracting} onChange={onFileChange} />
+        </label>
+        <div className="sample-divider"><span>OR START WITH A FICTIONAL SAMPLE</span></div>
+        <div className="sample-options">
+          <button type="button" onClick={() => loadSample("tamm-mixed-export.txt")} disabled={loading || extracting} className="sample-option"><FileText size={18} /><span><b>Mixed-language chat</b><small>About 40 lines · Arabic, English and voice notes</small></span><ArrowRight size={16} /></button>
+          <button type="button" onClick={() => loadSample("tamm-small-export.txt")} disabled={loading || extracting} className="sample-option"><FileText size={18} /><span><b>Short sample</b><small>Quick preview · Includes a transcribed voice note</small></span><ArrowRight size={16} /></button>
+        </div>
+        <div className="privacy-note"><Check size={15} /><span>Manual import only. No messages are sent or collected from WhatsApp.</span></div>
+      </div>
+
+      <aside className="import-side-panel"><span className="eyebrow">WHAT HAPPENS NEXT</span><h2>From chat text to a clean opportunity list.</h2><ol><li><span>1</span><div><b>Parse the export</b><small>Separate messages, senders and timestamps.</small></div></li><li><span>2</span><div><b>Review the source</b><small>Check voice transcripts and original wording.</small></div></li><li><span>3</span><div><b>Extract and flag</b><small>Structure listings, find duplicates and surface missing details.</small></div></li></ol><div className="scope-note"><b>Demo scope</b><p>Off-market hotels, whole buildings and land. All listed people and properties are fictional.</p></div></aside>
+    </section>
+
+    {error && <div role="alert" className="action-feedback feedback-error">{error}</div>}
+    {notice && <div role="status" className="action-feedback feedback-success"><Check size={16} />{notice}</div>}
+
+    {messages.length > 0 && <section className="parsed-section">
+      <div className="parsed-heading"><div><span className="eyebrow">SOURCE PREVIEW</span><h2>{fileName || "Imported chat"}</h2><p>Review the parsed messages before extracting listing details.</p></div><div className="parsed-actions"><button type="button" onClick={runExtraction} disabled={extracting || loading} className="button-primary">{extracting ? <><LoaderCircle className="spin" size={16} /> Extracting listings…</> : <>Extract listings <ArrowRight size={16} /></>}</button>{notice.startsWith("Ready for review") && <Link href="/feed" className="button-secondary">Open review desk</Link>}</div></div>
+      <div className="message-stat-row"><span><b>{messages.length}</b> messages</span><span><b>{arabicCount}</b> Arabic or mixed</span>{voiceCount > 0 && <span><b>{voiceCount}</b> transcribed voice notes</span>}</div>
+      <div className="parsed-list">{messages.map((message) => <article key={message.id} className="parsed-message"><div className="parsed-message-meta"><span className="sender-avatar">{message.sender.slice(0, 1).toUpperCase()}</span><b>{message.sender}</b><time>{message.timestamp}</time>{message.language && <span className="language-chip">{message.language.toUpperCase()}</span>}</div><p dir={message.language === "ar" ? "rtl" : "auto"}>{message.text}</p>{message.media_type === "voice_note" && <span className="voice-note-chip">Voice note, transcribed</span>}</article>)}</div>
+    </section>}
+  </main>;
 }

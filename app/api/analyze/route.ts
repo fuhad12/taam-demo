@@ -3,6 +3,16 @@ import { listListings, updateListing, clearDuplicateGroups, addDuplicateGroup } 
 import { llmJson } from "@/lib/llm";
 import { DedupeSchema } from "@/lib/schemas";
 import { DEDUPE_SYSTEM } from "@/lib/prompts";
+import { SUMMARY_FLAG_SYSTEM } from "@/lib/prompts";
+import { z } from "zod";
+
+const SummaryFlagSchema = z.object({
+  summary_en: z.string(),
+  summary_ar: z.string(),
+  missing_fields: z.array(z.string()),
+  follow_up_en: z.string().nullable(),
+  follow_up_ar: z.string().nullable(),
+});
 
 function requiredMissing(l:any) {
   const missing:string[]=[];
@@ -19,7 +29,8 @@ function summary(l:any) {
   const size=l.asset_type=== "hotel"?(l.keys?`${l.keys} keys`:"keys not stated"):l.asset_type=== "land"?(l.notes||"plot size not stated"):(l.units?`${l.units} units`:"unit count not stated");
   const price=l.price_aed?`AED ${l.price_aed.toLocaleString()}`:"price not stated";
   const en=`This ${l.asset_type?.replace(/_/g," ")||"off-market asset"} is located in ${place}. It offers ${size} and an asking amount of ${price}.`;
-  const ar=`هذا الأصل من نوع ${l.asset_type=== "hotel"?"الفندق":l.asset_type=== "land"?"الأرض":"المبنى"} يقع في ${place}. يتضمن ${size} والسعر المطلوب هو ${price}.`;
+  const assetAr=l.asset_type=== "hotel"?"فندقي":l.asset_type=== "land"?"أرض":l.asset_type=== "commercial_building"?"مبنى تجاري":"مبنى سكني";
+  const ar=`يقع هذا الأصل ${assetAr} في ${place}. ويضم ${size}، فيما يبلغ السعر المطلوب ${price}.`;
   return {summary_en:en,summary_ar:ar};
 }
 
@@ -36,10 +47,25 @@ export async function POST(){
     await clearDuplicateGroups();
     const listings=await listListings();
     for(const l of listings){
-      const missing=requiredMissing(l); const s=summary(l);
-      const follow_up_en=missing.length?`Could you please confirm the ${missing.join(", ")} for this ${l.asset_type?.replace(/_/g," ")||"listing"}?`:null;
-      const follow_up_ar=missing.length?`يرجى تأكيد ${missing.join("، ")} لهذا العرض المستقل على السوق.`:null;
-      await updateListing(l.id,{...s,missing_fields:missing,follow_up_en,follow_up_ar});
+      let flags;
+      try {
+        flags=await llmJson(
+          {system:SUMMARY_FLAG_SYSTEM,messages:[{role:"user",content:JSON.stringify(l)}],max_tokens:4000},
+          (data)=>SummaryFlagSchema.parse(data),
+          `summary and follow-up for listing ${l.id}`,
+        );
+      } catch {
+        const missing=requiredMissing(l); const s=summary(l);
+        flags={
+          ...s,
+          missing_fields:missing,
+          follow_up_en:missing.length?`Template fallback: Could you please confirm the ${missing.join(", ")} for this ${l.asset_type?.replace(/_/g," ")||"listing"}?`:null,
+          follow_up_ar:missing.length?"صياغة احتياطية بالقالب: يرجى التكرم بتزويدنا بالمعلومات الناقصة عن هذا العرض.":null,
+        };
+        flags.summary_en=`Template fallback: ${flags.summary_en}`;
+        flags.summary_ar=`صياغة احتياطية بالقالب: ${flags.summary_ar}`;
+      }
+      await updateListing(l.id,{...flags});
     }
 
     const updated=await listListings();
@@ -50,7 +76,7 @@ export async function POST(){
       try{
         const result=await llmJson({system:DEDUPE_SYSTEM,messages:[{role:"user",content:JSON.stringify([a,b])}]},(d)=>DedupeSchema.parse(d),`dedupe ${a.id}/${b.id}`);
         same=result.same_property; reason=result.reason;
-      }catch{}
+      }catch{same=false;}
       if(same){
         const canonical=merged.has(a.id)?b:a;
         const sources=[a,b].map(x=>x.id);

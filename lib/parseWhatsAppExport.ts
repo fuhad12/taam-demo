@@ -16,7 +16,10 @@ function normalizeArabicDigits(value: string) {
 export function parseWhatsAppExport(input: string): ParsedWhatsAppMessage[] {
   const text = normalizeArabicDigits(input.replace(/\r/g, ""));
   const lines = text.split("\n");
-  const start = /^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\s*(?:-|–|—)\s*(.*)$/;
+  const starts = [
+    /^\[(\d{1,2}\/\d{1,2}\/\d{2}),\s*(\d{1,2}:\d{2}:\d{2}(?:\s*[APap][Mm])?)\]\s*(.*)$/,
+    /^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4})[,،]?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\s*(?:-|–|—)\s*(.*)$/,
+  ];
   const messages: ParsedWhatsAppMessage[] = [];
   let current: ParsedWhatsAppMessage | null = null;
 
@@ -24,7 +27,7 @@ export function parseWhatsAppExport(input: string): ParsedWhatsAppMessage[] {
     if (!current) return;
     const trimmed = current.text.trim();
     if (!trimmed) return;
-    if (/Messages and calls are end-to-end encrypted|left|changed the subject|added|تمت إضافة|غادر|تم تغيير/i.test(trimmed)) return;
+    if (!current.sender && /^(?:Messages and calls are end-to-end encrypted|.+ left|.+ changed the subject|.+ added .+|تمت إضافة|غادر|تم تغيير)/i.test(trimmed)) return;
     const media = /(voice note|voice message|voice-note-|ptt-\d|<attached:.*\.(ogg|mp3|m4a)>)/i.test(trimmed)
       ? "voice_note" : /(image omitted|<attached:.*\.(jpg|jpeg|png)>)/i.test(trimmed)
       ? "image" : /(video omitted|<attached:.*\.(mp4|mov)>)/i.test(trimmed)
@@ -45,12 +48,12 @@ export function parseWhatsAppExport(input: string): ParsedWhatsAppMessage[] {
   };
 
   for (const line of lines) {
-    const match = line.match(start);
+    const match = starts.map((start) => line.match(start)).find(Boolean);
     if (match) {
       push();
       const rest = match[3];
       const colon = rest.indexOf(":");
-      const sender = colon >= 0 ? rest.slice(0, colon).trim() : "Unknown sender";
+      const sender = colon >= 0 ? rest.slice(0, colon).trim() : "";
       const body = colon >= 0 ? rest.slice(colon + 1).trim() : rest;
       current = {
         id: messages.length + 1,

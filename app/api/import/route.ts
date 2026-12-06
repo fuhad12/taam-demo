@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import JSZip from "jszip";
 import { parseWhatsAppExport } from "@/lib/parseWhatsAppExport";
 import { replaceRawMessages } from "@/lib/db";
+import { transcribeVoiceNote } from "@/lib/transcribe";
 
 export const runtime = "nodejs";
 
@@ -19,7 +20,14 @@ export async function POST(req: Request) {
     } else {
       text = await file.text();
     }
-    const parsed = parseWhatsAppExport(text);
+    const parsed = await Promise.all(parseWhatsAppExport(text).map(async (message) => {
+      if (message.media_type !== "voice_note" || !message.media_id) return message;
+      const transcript = await transcribeVoiceNote(message.media_id);
+      return transcript ? { ...message, text: transcript.transcript, language: transcript.language } : message;
+    }));
+    if (parsed.length === 0) {
+      return NextResponse.json({ error: "No messages were found in the export. Existing raw messages were kept." }, { status: 422 });
+    }
     await replaceRawMessages(parsed);
     return NextResponse.json({ count: parsed.length, messages: parsed });
   } catch (err) {

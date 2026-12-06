@@ -1,5 +1,5 @@
 const apiKey = process.env.LLM_API_KEY;
-const model = process.env.LLM_MODEL || "gemini-flash-latest";
+const model = process.env.LLM_MODEL || "gemini-2.5-flash";
 const baseUrl = (process.env.LLM_BASE_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, "");
 
 if (!apiKey) console.warn("[llm] LLM_API_KEY is not set. LLM calls will fail.");
@@ -30,7 +30,8 @@ async function geminiCall(opts: LLMCallOptions): Promise<string> {
       contents: geminiContents(opts.messages),
       generationConfig: {
         temperature: opts.temperature ?? 0.2,
-        maxOutputTokens: opts.max_tokens || 1000,
+        maxOutputTokens: opts.max_tokens || 4000,
+        thinkingConfig: { thinkingBudget: 128 },
         responseMimeType: /JSON|json/.test(opts.system) ? "application/json" : undefined,
       },
     }),
@@ -92,7 +93,7 @@ export async function llmStream(opts: LLMCallOptions, onToken: (token: string) =
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: opts.system }] },
       contents: geminiContents(opts.messages),
-      generationConfig: { temperature: opts.temperature ?? 0.2, maxOutputTokens: opts.max_tokens || 1000 },
+      generationConfig: { temperature: opts.temperature ?? 0.2, maxOutputTokens: opts.max_tokens || 1000, thinkingConfig: { thinkingBudget: 128 } },
     }),
   });
   if (!response.ok) throw new Error(`Gemini API error: ${response.status} ${await response.text()}`);
@@ -133,7 +134,8 @@ export async function llmText(opts: LLMCallOptions): Promise<string> {
       contents: geminiContents(opts.messages),
       generationConfig: {
         temperature: opts.temperature ?? 0.2,
-        maxOutputTokens: opts.max_tokens || 1000,
+        maxOutputTokens: opts.max_tokens || 4000,
+        thinkingConfig: { thinkingBudget: 128 },
         responseMimeType: /JSON|json/.test(opts.system) ? "application/json" : undefined,
       },
     }),
