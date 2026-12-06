@@ -17,8 +17,8 @@ export function parseWhatsAppExport(input: string): ParsedWhatsAppMessage[] {
   const text = normalizeArabicDigits(input.replace(/\r/g, ""));
   const lines = text.split("\n");
   const starts = [
-    /^\[(\d{1,2}\/\d{1,2}\/\d{2}),\s*(\d{1,2}:\d{2}:\d{2}(?:\s*[APap][Mm])?)\]\s*(.*)$/,
-    /^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4})[,،]?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?)\s*(?:-|–|—)\s*(.*)$/,
+    /^\[(\d{1,2}\/\d{1,2}\/(?:\d{2}|\d{4}))[,،]\s*(\d{1,2}:\d{2}:\d{2}(?:\s*(?:[APap][Mm]|[صم]))?)\]\s*(.*)$/,
+    /^(\d{1,4}[./-]\d{1,2}[./-]\d{1,4})[,،]?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:[APap][Mm]|[صم]))?)\s*(?:-|–|—)\s*(.*)$/,
   ];
   const messages: ParsedWhatsAppMessage[] = [];
   let current: ParsedWhatsAppMessage | null = null;
